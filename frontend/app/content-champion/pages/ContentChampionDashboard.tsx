@@ -369,7 +369,11 @@ const handleConfirmLanguage = (
           />
         )}
 
-        {activeTab === 'stats' && <Statistics />}
+        {activeTab === 'stats' && (
+          <Statistics
+            champion={champion}
+          />
+        )}
       </div>
 
       <div className={activeTab === 'videos' ? 'footer-bar' : 'footer-fullwidth'} >

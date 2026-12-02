@@ -248,7 +248,7 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
 
     if (champion?.id) {
       api
-        .post('/videos/track-click', {
+        .post(`${API_BASE_URL}/videos/track-click`, {
           customer_id: champion.id,
           video_id: String(video.id),
           video_title: video.title || video.default_title || '',

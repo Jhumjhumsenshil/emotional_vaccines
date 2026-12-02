@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import StatsChart, { VideoItem } from '../components/StatsChart';
-
-
+import api from '@/utils/api';
 
 interface TimeseriesItem {
   date: string;
@@ -25,8 +24,34 @@ interface ActivityItem {
   type: 'outreach' | 'milestone' | 'recipient' | 'campaign';
 }
 
+interface CustomerOption {
+  customer_id: number;
+  customer_name: string;
+  customer_email: string;
+  total_views: number;
+  distinct_videos: number;
+  en_views: number;
+  sp_views: number;
+  last_watched_at: string | null;
+}
 
-interface StatsData {
+interface ChampionProp {
+  id: number;
+  name?: string;
+  email?: string;
+}
+
+interface StatisticsProps {
+  champion?: ChampionProp | null;
+}
+
+interface DashboardStatsResponse {
+  customer: {
+    id: number;
+    name: string;
+    email: string;
+  } | null;
+  customers: CustomerOption[];
   overview: {
     totalViews: number;
     viewsGrowthPercent: number;
@@ -43,144 +68,217 @@ interface StatsData {
   recentActivities: ActivityItem[];
 }
 
-const FALLBACK_STATS: StatsData = {
+const EMPTY_STATS: DashboardStatsResponse = {
+  customer: null,
+  customers: [],
   overview: {
-    totalViews: 24423,
-    viewsGrowthPercent: 18.6,
-    totalEngagement: 4120,
-    engagementGrowthPercent: 12.3,
-    activeRecipients: 28,
-    recipientsGrowthPercent: 9.5,
-    campaignConversionRate: 6.4,
-    conversionGrowthPercent: 2.1
+    totalViews: 0,
+    viewsGrowthPercent: 0,
+    totalEngagement: 0,
+    engagementGrowthPercent: 0,
+    activeRecipients: 0,
+    recipientsGrowthPercent: 0,
+    campaignConversionRate: 0,
+    conversionGrowthPercent: 0,
   },
-  timeseries: [
-    { date: "Aug 10", views: 1243, engagement: 210, shares: 48 },
-    { date: "Aug 14", views: 892,  engagement: 164, shares: 31 },
-    { date: "Aug 20", views: 2108, engagement: 380, shares: 94 },
-    { date: "Aug 25", views: 3412, engagement: 590, shares: 140 },
-    { date: "Aug 28", views: 1567, engagement: 280, shares: 67 },
-    { date: "Sep 01", views: 987,  engagement: 178, shares: 42 },
-    { date: "Sep 03", views: 2876, engagement: 502, shares: 121 },
-    { date: "Sep 07", views: 2201, engagement: 389, shares: 89 },
-    { date: "Sep 09", views: 3890, engagement: 680, shares: 176 },
-    { date: "Sep 13", views: 1445, engagement: 251, shares: 58 }
-  ],
+  timeseries: [],
   viewsByVideo: [],
-  categoryPerformance: [
-    { category: "Families Thrive",  reach: 10259, avgEngagementRate: 8.4 },
-    { category: "Self Care",        reach: 8304,  avgEngagementRate: 7.2 },
-    { category: "Community Support",reach: 3419,  avgEngagementRate: 6.8 },
-    { category: "Crisis Resources", reach: 2442,  avgEngagementRate: 9.1 }
-  ],
-  recentActivities: [
-    { id: "act-1", title: "Video shared with 3 community partners", time: "20 min ago", type: "outreach" },
-    { id: "act-2", title: "'Raising Resilient Kids' crossed 2,800 views", time: "1 hour ago", type: "milestone" },
-    { id: "act-3", title: "New partner onboarded: Sarah Jenkins", time: "3 hours ago", type: "recipient" },
-    { id: "act-4", title: "Mindful Mornings clip distributed via newsletter", time: "Yesterday", type: "campaign" },
-    { id: "act-5", title: "Sleep Science video added to 6 outreach queues", time: "2 days ago", type: "outreach" },
-  ]
+  categoryPerformance: [],
+  recentActivities: [],
 };
 
 const ACTIVITY_TYPE_COLORS: Record<string, { bg: string; text: string }> = {
-  outreach:   { bg: '#f0fbfa', text: '#0d6e63' },
-  milestone:  { bg: '#fef3c7', text: '#b45309' },
-  recipient:  { bg: '#ede9fe', text: '#5b21b6' },
-  campaign:   { bg: '#dbeafe', text: '#1e40af' },
+  outreach: { bg: '#f0fbfa', text: '#0d6e63' },
+  milestone: { bg: '#fef3c7', text: '#b45309' },
+  recipient: { bg: '#ede9fe', text: '#5b21b6' },
+  campaign: { bg: '#dbeafe', text: '#1e40af' },
 };
+
+const BAR_COLORS = ['#0d6e63', '#17bfaf', '#7c3aed', '#f97316'];
 
 function formatNum(n: number) {
   if (!n) return '0';
   if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
-  if (n >= 1000)    return (n / 1000).toFixed(1) + 'K';
+  if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
   return n.toLocaleString();
 }
 
-export default function Statistics() {
-  const [stats, setStats] = useState<StatsData>(FALLBACK_STATS);
-  const [videos, setVideos] = useState<VideoItem[]>([]);
-  const [startDate, setStartDate] = useState('2026-01-01');
-  const [endDate,   setEndDate]   = useState('2026-09-14');
-  const [keyword,   setKeyword]   = useState('');
+export default function Statistics({ champion = null }: StatisticsProps) {
+  const isScopedCustomer = Boolean(champion?.id);
+
+  const [stats, setStats] = useState<DashboardStatsResponse>(EMPTY_STATS);
+  const [customerOptions, setCustomerOptions] = useState<CustomerOption[]>([]);
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>(
+    champion?.id ? String(champion.id) : 'all'
+  );
+  const currentYear = new Date().getFullYear();
+  const [startDate, setStartDate] = useState(`${currentYear}-01-01`);
+  const [endDate, setEndDate] = useState(`${currentYear}-12-31`);
+  const [keyword, setKeyword] = useState('');
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Sync selectedCustomerId whenever champion prop arrives or changes
+  useEffect(() => {
+    if (champion?.id) {
+      setSelectedCustomerId(String(champion.id));
+    }
+  }, [champion?.id]);
+
+  const fetchDashboardStats = useCallback(async () => {
+    const effectiveCustomerId = champion?.id ? String(champion.id) : selectedCustomerId;
+
+    setLoading(true);
+    setError(null);
+
+    try {
+      const params: Record<string, string> = {};
+      if (effectiveCustomerId && effectiveCustomerId !== 'all') {
+        params.customer_id = effectiveCustomerId;
+      }
+      if (startDate) params.start_date = startDate;
+      if (endDate) params.end_date = endDate;
+
+      const res = await api.get('/api/videos/stats/dashboard', { params });
+      const data: DashboardStatsResponse = res.data || EMPTY_STATS;
+
+      setStats(data);
+      if (!isScopedCustomer && Array.isArray(data.customers) && data.customers.length > 0) {
+        setCustomerOptions(data.customers);
+      }
+    } catch (err: any) {
+      console.error('Failed to load dashboard statistics:', err);
+      setError(err?.response?.data?.detail || 'Unable to load analytics from server.');
+    } finally {
+      setLoading(false);
+    }
+  }, [champion?.id, isScopedCustomer, selectedCustomerId, startDate, endDate]);
 
   useEffect(() => {
-    const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000';
-
-    fetch(`${API_BASE_URL}/api/stats?startDate=${startDate}&endDate=${endDate}`)
-      .then(r => r.ok ? r.json() : Promise.reject())
-      .then(j => {
-        if (j.data) {
-          setStats(prev => ({
-            ...prev,
-            overview:            j.data.overview            || prev.overview,
-            timeseries:          j.data.timeseries          || prev.timeseries,
-            viewsByVideo:        j.data.viewsByVideo        || prev.viewsByVideo,
-            categoryPerformance: j.data.categoryPerformance || prev.categoryPerformance,
-            recentActivities:    j.data.recentActivities    || prev.recentActivities,
-          }));
-        }
-      })
-      .catch(() => {});
-
-    fetch(`${API_BASE_URL}/api/videos?limit=50`)
-      .then(r => r.ok ? r.json() : Promise.reject())
-      .then(j => { if (j.videos) setVideos(j.videos); })
-      .catch(() => {});
-  }, [startDate, endDate]);
+    fetchDashboardStats();
+  }, [fetchDashboardStats]);
 
   const kw = keyword.trim().toLowerCase();
-  const allVideos = videos.length ? videos : stats.viewsByVideo || [];
 
   const filteredVideos = kw
-    ? allVideos.filter(v => {
+    ? (stats.viewsByVideo || []).filter((v) => {
         const haystack = [
           v.title || '',
           v.category || '',
           v.description || '',
           ...(v.tags || []),
-        ].join(' ').toLowerCase();
+        ]
+          .join(' ')
+          .toLowerCase();
         return haystack.includes(kw);
       })
-    : allVideos;
+    : stats.viewsByVideo || [];
 
   const filteredCategories = kw
-    ? stats.categoryPerformance.filter(cat =>
+    ? (stats.categoryPerformance || []).filter((cat) =>
         cat.category.toLowerCase().includes(kw)
       )
-    : stats.categoryPerformance;
+    : stats.categoryPerformance || [];
+
+  const activeCustomerName = stats.customer?.name || champion?.name || '';
+  const activeCustomerEmail = stats.customer?.email || champion?.email || '';
 
   const kpis = [
-    { label: 'Total Video Views',      value: formatNum(stats.overview.totalViews),        growth: stats.overview.viewsGrowthPercent,      key: 'views' },
-    { label: 'Total Engagements',      value: formatNum(stats.overview.totalEngagement),      growth: stats.overview.engagementGrowthPercent,  key: 'engagement' },
-    { label: 'Active Recipients',      value: stats.overview.activeRecipients,              growth: stats.overview.recipientsGrowthPercent,  key: 'recipients' },
-    { label: 'Campaign Conversion',    value: `${stats.overview.campaignConversionRate}%`,   growth: stats.overview.conversionGrowthPercent,  key: 'conversion' },
+    {
+      label: 'Total Video Views',
+      value: formatNum(stats.overview.totalViews),
+      growth: stats.overview.viewsGrowthPercent,
+      key: 'views',
+    },
+    {
+      label: 'Total Engagements',
+      value: formatNum(stats.overview.totalEngagement),
+      growth: stats.overview.engagementGrowthPercent,
+      key: 'engagement',
+    },
+    {
+      label: isScopedCustomer ? 'Videos Watched' : 'Active Recipients',
+      value: isScopedCustomer
+        ? (stats.viewsByVideo || []).length
+        : stats.overview.activeRecipients,
+      growth: stats.overview.recipientsGrowthPercent,
+      key: 'recipients',
+    },
+    {
+      label: 'Campaign Conversion',
+      value: `${stats.overview.campaignConversionRate}%`,
+      growth: stats.overview.conversionGrowthPercent,
+      key: 'conversion',
+    },
   ];
 
+  const maxReach =
+    filteredCategories.length > 0
+      ? Math.max(...filteredCategories.map((c) => c.reach), 1)
+      : 1;
+
   return (
-    <div>
+    <div style={{marginBottom:'180px'}}>
       <div className="section-heading">
-        <h2 className="section-title">Analytics &amp; Insights</h2>
+        <h2 className="section-title">
+          Analytics &amp; Insights
+          {activeCustomerName ? ` — ${activeCustomerName}` : ''}
+        </h2>
+
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {/* Show customer dropdown only in Admin (unscoped) mode */}
+          {!isScopedCustomer && (
+            <select
+              aria-label="Filter by customer"
+              value={selectedCustomerId}
+              onChange={(e) => setSelectedCustomerId(e.target.value)}
+              style={{
+                padding: '7px 10px',
+                fontSize: 12.5,
+                border: `1px solid ${selectedCustomerId !== 'all' ? '#0d6e63' : '#e5e7eb'}`,
+                borderRadius: 8,
+                background: '#fff',
+                color: '#111827',
+                cursor: 'pointer',
+                fontWeight: selectedCustomerId !== 'all' ? 600 : 400,
+              }}
+            >
+              <option value="all">All Customers</option>
+              {customerOptions.map((c) => (
+                <option key={c.customer_id} value={String(c.customer_id)}>
+                  {c.customer_name} ({c.total_views})
+                </option>
+              ))}
+            </select>
+          )}
+
+          {/* Keyword Filter */}
           <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
             <svg
-              width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="2.2"
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="#9ca3af"
+              strokeWidth="2.2"
               style={{ position: 'absolute', left: 10, pointerEvents: 'none' }}
             >
-              <circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.35-4.35" />
             </svg>
             <input
               id="stats-keyword-filter"
               type="text"
               placeholder="Filter by keyword…"
               value={keyword}
-              onChange={e => setKeyword(e.target.value)}
+              onChange={(e) => setKeyword(e.target.value)}
               style={{
                 paddingLeft: 32,
                 paddingRight: keyword ? 32 : 12,
                 paddingTop: 7,
                 paddingBottom: 7,
                 fontSize: 12.5,
-                border: '1px solid #e5e7eb',
+                border: `1px solid ${kw ? '#0d6e63' : '#e5e7eb'}`,
                 borderRadius: 8,
                 background: '#fff',
                 color: '#111827',
@@ -188,82 +286,211 @@ export default function Statistics() {
                 width: 185,
                 transition: 'border-color 0.15s, box-shadow 0.15s',
                 boxShadow: kw ? '0 0 0 2px rgba(13,110,99,0.15)' : 'none',
-                borderColor: kw ? '#0d6e63' : '#e5e7eb',
               }}
-              onFocus={e => { e.target.style.borderColor = '#0d6e63'; e.target.style.boxShadow = '0 0 0 2px rgba(13,110,99,0.15)'; }}
-              onBlur={e => { if (!kw) { e.target.style.borderColor = '#e5e7eb'; e.target.style.boxShadow = 'none'; } }}
+              onFocus={(e) => {
+                e.target.style.borderColor = '#0d6e63';
+                e.target.style.boxShadow = '0 0 0 2px rgba(13,110,99,0.15)';
+              }}
+              onBlur={(e) => {
+                if (!kw) {
+                  e.target.style.borderColor = '#e5e7eb';
+                  e.target.style.boxShadow = 'none';
+                }
+              }}
             />
             {keyword && (
               <button
+                type="button"
                 onClick={() => setKeyword('')}
                 title="Clear filter"
                 style={{
-                  position: 'absolute', right: 8, background: 'none', border: 'none',
-                  cursor: 'pointer', color: '#9ca3af', padding: 2, display: 'flex',
-                  alignItems: 'center', lineHeight: 1,
+                  position: 'absolute',
+                  right: 8,
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  color: '#9ca3af',
+                  padding: 2,
+                  display: 'flex',
+                  alignItems: 'center',
+                  lineHeight: 1,
                 }}
               >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                >
                   <path d="M18 6 6 18M6 6l12 12" />
                 </svg>
               </button>
             )}
           </div>
 
+          {/* Date Range */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <input
               type="date"
               className="date-input"
               value={startDate}
-              onChange={e => setStartDate(e.target.value)}
+              onChange={(e) => setStartDate(e.target.value)}
             />
             <span style={{ fontSize: 13, color: '#9ca3af' }}>–</span>
             <input
               type="date"
               className="date-input"
               value={endDate}
-              onChange={e => setEndDate(e.target.value)}
+              onChange={(e) => setEndDate(e.target.value)}
             />
-            <button className="filter-btn">
+            <button type="button" className="filter-btn" onClick={fetchDashboardStats}>
               Filter
             </button>
           </div>
         </div>
       </div>
 
+      {/* Customer Badge */}
+      {(stats.customer || isScopedCustomer) && activeCustomerName && (
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            background: '#e6f7f6',
+            border: '1px solid #b2ebe7',
+            borderRadius: 20,
+            padding: '4px 12px',
+            fontSize: 12,
+            fontWeight: 600,
+            color: '#0d6e63',
+            marginBottom: 14,
+            marginRight: 8,
+          }}
+        >
+          <span>
+            Customer: {activeCustomerName}
+            {activeCustomerEmail ? ` (${activeCustomerEmail})` : ''}
+          </span>
+          {!isScopedCustomer && (
+            <button
+              type="button"
+              onClick={() => setSelectedCustomerId('all')}
+              title="Show all customers"
+              style={{
+                background: 'none',
+                border: 'none',
+                cursor: 'pointer',
+                color: '#0d6e63',
+                display: 'flex',
+                alignItems: 'center',
+                padding: 0,
+              }}
+            >
+              <svg
+                width="11"
+                height="11"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+              >
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          )}
+        </div>
+      )}
+
       {kw && (
-        <div style={{
-          display: 'inline-flex', alignItems: 'center', gap: 6,
-          background: '#e6f7f6', border: '1px solid #b2ebe7',
-          borderRadius: 20, padding: '4px 12px',
-          fontSize: 12, fontWeight: 600, color: '#0d6e63',
-          marginBottom: 18,
-        }}>
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-            <circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            background: '#e6f7f6',
+            border: '1px solid #b2ebe7',
+            borderRadius: 20,
+            padding: '4px 12px',
+            fontSize: 12,
+            fontWeight: 600,
+            color: '#0d6e63',
+            marginBottom: 18,
+          }}
+        >
+          <svg
+            width="11"
+            height="11"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+          >
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.35-4.35" />
           </svg>
-          Filtered by: <em style={{ fontStyle: 'normal', color: '#0f7a6e' }}>&ldquo;{keyword}&rdquo;</em>
-          <button onClick={() => setKeyword('')} style={{
-            marginLeft: 2, background: 'none', border: 'none', cursor: 'pointer',
-            color: '#0d6e63', display: 'flex', alignItems: 'center', padding: 0,
-          }}>
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+          Filtered by:{' '}
+          <em style={{ fontStyle: 'normal', color: '#0f7a6e' }}>&ldquo;{keyword}&rdquo;</em>
+          <button
+            type="button"
+            onClick={() => setKeyword('')}
+            style={{
+              marginLeft: 2,
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: '#0d6e63',
+              display: 'flex',
+              alignItems: 'center',
+              padding: 0,
+            }}
+          >
+            <svg
+              width="11"
+              height="11"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+            >
               <path d="M18 6 6 18M6 6l12 12" />
             </svg>
           </button>
         </div>
       )}
 
+      {error && (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 8,
+            background: '#fef2f2',
+            border: '1px solid #fecaca',
+            color: '#b91c1c',
+            fontSize: 12.5,
+            marginBottom: 16,
+          }}
+        >
+          {error}
+        </div>
+      )}
+
+      {/* 4 KPI Cards */}
       <div className="stats-kpi-grid">
-        {kpis.map(k => (
+        {kpis.map((k) => (
           <div key={k.key} className="kpi-card">
             <div className="kpi-label">{k.label}</div>
-            <div className="kpi-value">{k.value}</div>
-            <div className="kpi-growth">+{k.growth}% <span>vs last period</span></div>
+            <div className="kpi-value">{loading ? '…' : k.value}</div>
+            {/* <div className="kpi-growth">
+              {k.growth >= 0 ? `+${k.growth}%` : `${k.growth}%`} <span>vs last period</span>
+            </div> */}
           </div>
         ))}
       </div>
 
+      {/* Charts Grid */}
       <StatsChart
         videos={filteredVideos}
         timeseries={stats.timeseries}
@@ -271,48 +498,71 @@ export default function Statistics() {
         endDate={endDate}
       />
 
+      {/* Category Reach & Recent Activity */}
       <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', gap: 16 }}>
         <div className="chart-card">
           <div className="chart-card-header">
             <div>
               <div className="chart-card-title">Content Category Reach</div>
-              <div className="chart-card-sub">Reach volume and avg. engagement rate per content category</div>
+              <div className="chart-card-sub">
+                Reach volume and avg. engagement rate per content category
+              </div>
             </div>
           </div>
           {filteredCategories.length === 0 ? (
-            <div style={{
-              padding: '28px 0', textAlign: 'center',
-              color: '#9ca3af', fontSize: 13,
-            }}>
-              No categories match &ldquo;{keyword}&rdquo;
+            <div style={{ padding: '28px 0', textAlign: 'center', color: '#9ca3af', fontSize: 13 }}>
+              {loading
+                ? 'Loading category reach…'
+                : kw
+                ? `No categories match "${keyword}"`
+                : 'No category click data available yet.'}
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 4 }}>
               {filteredCategories.map((cat, i) => {
-                const maxReach = Math.max(...filteredCategories.map(c => c.reach));
                 const barPct = ((cat.reach / maxReach) * 100).toFixed(1);
-                const BAR_COLORS = ['#0d6e63', '#17bfaf', '#7c3aed', '#f97316'];
                 const color = BAR_COLORS[i % BAR_COLORS.length];
                 return (
                   <div key={cat.category}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 5 }}>
-                      <span style={{ fontSize: 12.5, fontWeight: 600, color: '#374151' }}>{cat.category}</span>
+                      <span style={{ fontSize: 12.5, fontWeight: 600, color: '#374151' }}>
+                        {cat.category}
+                      </span>
                       <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-                        <span style={{ fontSize: 12, color: '#6b7280' }}>{formatNum(cat.reach)} reach</span>
-                        <span style={{
-                          fontSize: 11, fontWeight: 700, color: '#059669',
-                          background: '#d1fae5', borderRadius: 4, padding: '1px 6px'
-                        }}>{cat.avgEngagementRate}% eng.</span>
+                        <span style={{ fontSize: 12, color: '#6b7280' }}>
+                          {formatNum(cat.reach)} reach
+                        </span>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 700,
+                            color: '#059669',
+                            background: '#d1fae5',
+                            borderRadius: 4,
+                            padding: '1px 6px',
+                          }}
+                        >
+                          {cat.avgEngagementRate}% eng.
+                        </span>
                       </div>
                     </div>
-                    <div style={{ height: 10, background: '#f3f4f6', borderRadius: 6, overflow: 'hidden' }}>
-                      <div style={{
-                        height: '100%',
-                        width: `${barPct}%`,
-                        background: color,
+                    <div
+                      style={{
+                        height: 10,
+                        background: '#f3f4f6',
                         borderRadius: 6,
-                        transition: 'width 0.6s ease',
-                      }} />
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <div
+                        style={{
+                          height: '100%',
+                          width: `${barPct}%`,
+                          background: color,
+                          borderRadius: 6,
+                          transition: 'width 0.6s ease',
+                        }}
+                      />
                     </div>
                   </div>
                 );
@@ -325,35 +575,67 @@ export default function Statistics() {
           <div className="chart-card-header">
             <div>
               <div className="chart-card-title">Recent Activity</div>
-              <div className="chart-card-sub">Latest outreach actions</div>
+              <div className="chart-card-sub">
+                {activeCustomerName
+                  ? `Latest activity for ${activeCustomerName}`
+                  : 'Latest video click events'}
+              </div>
             </div>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {stats.recentActivities.map(act => {
-              const c = ACTIVITY_TYPE_COLORS[act.type] || ACTIVITY_TYPE_COLORS.outreach;
-              return (
-                <div key={act.id} style={{
-                  padding: '10px 12px',
-                  borderRadius: 8,
-                  background: c.bg,
-                  border: `1px solid ${c.bg}`,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 4,
-                }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                    <div style={{ fontSize: 12.5, fontWeight: 600, color: '#111827', flex: 1 }}>{act.title}</div>
-                    <span style={{
-                      fontSize: 10, fontWeight: 700, color: c.text,
-                      background: 'white', borderRadius: 4, padding: '1px 6px',
-                      textTransform: 'uppercase', letterSpacing: '0.05em', whiteSpace: 'nowrap',
-                      border: `1px solid ${c.text}22`,
-                    }}>{act.type}</span>
+            {stats.recentActivities.length === 0 ? (
+              <div style={{ padding: '24px 0', textAlign: 'center', color: '#9ca3af', fontSize: 13 }}>
+                {loading ? 'Loading activity…' : 'No recent video click activity found.'}
+              </div>
+            ) : (
+              stats.recentActivities.map((act) => {
+                const c = ACTIVITY_TYPE_COLORS[act.type] || ACTIVITY_TYPE_COLORS.outreach;
+                return (
+                  <div
+                    key={act.id}
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      background: c.bg,
+                      border: `1px solid ${c.bg}`,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'flex-start',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ fontSize: 12.5, fontWeight: 600, color: '#111827', flex: 1 }}>
+                        {act.title}
+                      </div>
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: c.text,
+                          background: 'white',
+                          borderRadius: 4,
+                          padding: '1px 6px',
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.05em',
+                          whiteSpace: 'nowrap',
+                          border: `1px solid ${c.text}22`,
+                        }}
+                      >
+                        {act.type}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11.5, color: '#9ca3af' }}>{act.time}</div>
                   </div>
-                  <div style={{ fontSize: 11.5, color: '#9ca3af' }}>{act.time}</div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
       </div>
