@@ -234,5 +234,13 @@ class ChampionVideoResponse(BaseModel):
     class Config:
         from_attributes = True
 
+
+class VideoClickCreate(BaseModel):
+    customer_id: int
+    video_id: str
+    video_title: str
+    language: Optional[str] = "EN"
+    count: Optional[int] = 1  #
+
     
                         

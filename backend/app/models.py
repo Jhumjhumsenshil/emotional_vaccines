@@ -184,7 +184,19 @@ class ChampionVideoModel(Base):
 
     # Relationships (adjust model names to match your existing codebase)
     customer = relationship("CustomerModel", back_populates="selected_videos")
-    video = relationship("VideoModel") 
+    video = relationship("VideoModel")
+
+
+class VideoClickModel(Base):
+    __tablename__ = "video_clicks"
+
+    id = Column(Integer, primary_key=True, index=True)
+    customer_id = Column(Integer, ForeignKey("customers.id", ondelete="CASCADE"), nullable=False, index=True)
+    video_id = Column(String, nullable=False, index=True)
+    video_title = Column(String, nullable=True)
+    language = Column(String, default="EN")
+    count = Column(Integer, default=1)  # 👈 Stores group size (e.g., 1, 5, etc.)
+    clicked_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
 
 
 

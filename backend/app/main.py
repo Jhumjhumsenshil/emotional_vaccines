@@ -13,6 +13,7 @@ from app.categories_api import router as categories_router
 from app.customers_api import router as customer_router
 from app.recipients_api import router as recipients_api
 from app.search_videos_api import router as search_videos_api
+from app.video_click_api import router as video_click_api
 
 from fastapi.staticfiles import StaticFiles
 from fastapi import Request
@@ -45,6 +46,7 @@ app.include_router(categories_router)
 app.include_router(customer_router)
 app.include_router(recipients_api)
 app.include_router(search_videos_api)
+app.include_router(video_click_api)
 
 # Enable CORS for frontend interactions
 app.add_middleware(
@@ -53,6 +55,7 @@ app.add_middleware(
         "https://emotionalvaccines-gnwx.vercel.app",
         "http://localhost:3000",
         "http://localhost:3001",
+        "http://localhost:8080",
     ],
     allow_credentials=True,
     allow_methods=["*"],
