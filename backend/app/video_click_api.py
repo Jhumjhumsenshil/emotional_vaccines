@@ -402,7 +402,13 @@ def get_dashboard_stats(
     # Fetch metadata from VideoModel if your app has a videos table
     video_meta_map = {}
     if hasattr(models, "VideoModel"):
-        video_ids = [str(r.video_id) for r in video_rows]
+        #video_ids = [str(r.video_id) for r in video_rows]
+        video_ids = []
+        for r in video_rows:
+            try:
+                video_ids.append(int(r.video_id))
+            except (TypeError, ValueError):
+                continue
         if video_ids:
             meta_rows = (
                 db.query(models.VideoModel)
