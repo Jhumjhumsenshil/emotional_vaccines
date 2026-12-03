@@ -125,6 +125,8 @@ export default function Statistics({ champion = null }: StatisticsProps) {
     }
   }, [champion?.id]);
 
+  const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000';
+
   const fetchDashboardStats = useCallback(async () => {
     const effectiveCustomerId = champion?.id ? String(champion.id) : selectedCustomerId;
 
@@ -139,7 +141,7 @@ export default function Statistics({ champion = null }: StatisticsProps) {
       if (startDate) params.start_date = startDate;
       if (endDate) params.end_date = endDate;
 
-      const res = await api.get('/api/videos/stats/dashboard', { params });
+      const res = await api.get(`${API_BASE_URL}/videos/stats/dashboard`, { params });
       const data: DashboardStatsResponse = res.data || EMPTY_STATS;
 
       setStats(data);
