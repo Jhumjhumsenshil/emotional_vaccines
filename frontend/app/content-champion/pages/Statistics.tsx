@@ -496,6 +496,10 @@ export default function Statistics({ champion = null }: StatisticsProps) {
         timeseries={stats.timeseries}
         startDate={startDate}
         endDate={endDate}
+
+        // categoryRadar={stats.categoryRadar}
+        // contentDistribution={stats.contentDistribution}
+        // funnel={stats.funnel}
       />
 
       {/* Category Reach & Recent Activity */}
