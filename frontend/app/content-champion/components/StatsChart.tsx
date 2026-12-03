@@ -143,6 +143,8 @@ export default function StatsChart({ videos = [], timeseries = [], startDate, en
       Recipients: v.recipientCount || 0,
     }));
 
+    console.log('video', barData);
+
   /* 2. Composed: bars (views) + line (engagement rate %) */
   const composedData = (timeseries || []).map(d => ({
     ...d,
