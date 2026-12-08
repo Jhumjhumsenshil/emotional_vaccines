@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, use } from 'react';
+import React, { useState, useEffect, useCallback, use, useRef } from 'react';
 import api from '@/utils/api';
 import { FALLBACK_RECIPIENT_VIDEOS } from '../../data/recipientVideos';
 import elcLogo from '../../assets/elc-logo.png';
 import '../../content-champion/styles/globals.css';
 import logoImg from '../../assets/logo.png';
+import Player from '@vimeo/player';
 
 import {
   getLanguageUrl,
@@ -43,6 +44,11 @@ interface ConsumerPageProps {
   params: Promise<{ token: string }>;
 }
 
+interface VideoLibraryPlayerProps {
+  videos?: VideoItem[];
+  onSelectVideo?: (video: VideoItem) => void;
+}
+
 // ── Star Rating ───────────────────────────────────────────────────────────
 interface StarRatingProps {
   value: number;
@@ -57,8 +63,8 @@ function StarRating({ value, onChange }: StarRatingProps) {
       {[1, 2, 3, 4, 5].map((star) => (
         <svg
           key={star}
-          width="25"
-          height="25"
+          width="12"
+          height="12"
           viewBox="0 0 24 24"
           fill={star <= display ? '#d1d5db' : 'none'}
           stroke="#d1d5db"
@@ -75,23 +81,83 @@ function StarRating({ value, onChange }: StarRatingProps) {
   );
 }
 
+// Helper to convert Vimeo page URLs into embeddable player URLs if needed
+function toEmbeddableUrl(rawUrl: string): { isDirectVideo: boolean; src: string } {
+  if (!rawUrl) return { isDirectVideo: true, src: '' };
+  const clean = rawUrl.trim();
+  if (/\.(mp4|webm|ogg)(\?.*)?$/i.test(clean)) {
+    return { isDirectVideo: true, src: clean };
+  }
+  const vimeoMatch = clean.match(/vimeo\.com\/(?:video\/)?(\d+)/i);
+  if (vimeoMatch?.[1]) {
+    return {
+      isDirectVideo: false,
+      src: `https://player.vimeo.com/video/${vimeoMatch[1]}`,
+    };
+  }
+  return { isDirectVideo: false, src: clean };
+}
+
+export function VideoLibraryPlayer({
+  videos = [],
+  onSelectVideo,
+}: VideoLibraryPlayerProps) {
+  const [selectedId, setSelectedId] = useState<string>(
+    videos[0]?.id !== undefined ? String(videos[0].id) : ''
+  );
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const currentVideo =
+    videos.find((v) => String(v.id) === selectedId) || videos[0];
+
+
+  const resolvedUrl =
+    currentVideo?.videoUrl ||
+    currentVideo?.video_url ||
+    currentVideo?.streams?.[0]?.stream_url ||
+    currentVideo?.streams?.[0]?.url ||
+    currentVideo?.streams?.[0]?.video_url ||
+    '';
+
+  useEffect(() => {
+    if (videoRef.current && resolvedUrl) {
+      videoRef.current.load();
+    }
+  }, [currentVideo?.id, resolvedUrl]);
+
+  const handleSelect = (video: VideoItem) => {
+    setSelectedId(String(video.id));
+    onSelectVideo?.(video);
+  };
+}
+
+function extractVimeoId(rawUrl: string): string | null {
+  if (!rawUrl) return null;
+  const match = rawUrl.trim().match(/vimeo\.com\/(?:video\/)?(\d+)/i);
+  return match?.[1] ?? null;
+}
+
 // ── Main Page ─────────────────────────────────────────────────────────────
 export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
   const { token } = use(params);
 
+  // 1. All useState & useRef hooks at the top
   const [champion, setChampion] = useState<Champion | null>(null);
   const [videos, setVideos] = useState<VideoItem[]>(FALLBACK_RECIPIENT_VIDEOS);
+  const [selectedVideoId, setSelectedVideoId] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-
-  // Selected playback language from header radio buttons ('EN' | 'SP')
   const [selectedLanguage, setSelectedLanguage] = useState<'EN' | 'SP'>('EN');
-
   const [sortAlpha, setSortAlpha] = useState<boolean>(false);
   const [ratings, setRatings] = useState<Record<string, number>>({});
   const [langToggles, setLangToggles] = useState<Record<string, boolean>>({});
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000';
+
+  const playerContainerRef = useRef<HTMLDivElement | null>(null);
+  const vimeoPlayerRef = useRef<Player | null>(null);
+
 
   const getDefaultVideos = useCallback(async () => {
     try {
@@ -201,13 +267,151 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
     }
   }, [API_BASE_URL, getDefaultVideos, token]);
 
+
+    const resolveVideoUrl = useCallback(
+    (video: VideoItem | null): { url: string; lang: 'EN' | 'SP' } => {
+      if (!video) return { url: '', lang: selectedLanguage };
+      const modalVid = video as unknown as LanguageModalVideo;
+      const preferredUrl = getLanguageUrl(modalVid, selectedLanguage);
+      const fallbackLang: 'EN' | 'SP' = selectedLanguage === 'EN' ? 'SP' : 'EN';
+      const fallbackUrl = getLanguageUrl(modalVid, fallbackLang);
+      const directFallback =
+        video.video_url ||
+        video.streams?.[0]?.stream_url ||
+        video.streams?.[0]?.url ||
+        video.streams?.[0]?.video_url ||
+        '';
+
+      return {
+        url: preferredUrl || fallbackUrl || directFallback,
+        lang: preferredUrl ? selectedLanguage : fallbackLang,
+      };
+    },
+    [selectedLanguage]
+  );
+
+
+  
+  const displayed = sortAlpha
+    ? [...videos].sort((a, b) => a.title.localeCompare(b.title))
+    : videos;
+
+
+    const activeVideo =
+    displayed.find((v) => String(v.id) === String(selectedVideoId)) ||
+    displayed[0] ||
+    null;
+
+  const activeMedia = resolveVideoUrl(activeVideo);
+  const embedInfo = toEmbeddableUrl(activeMedia.url);
+
+  const currentVideo = activeVideo
+    ? {
+        ...activeVideo,
+        videoUrl: activeMedia.url,
+        embedSrc: embedInfo.src,
+        isDirectVideo: embedInfo.isDirectVideo,
+        resolvedLang: activeMedia.lang,
+      }
+    : null;
+
+
+ const vimeoId = extractVimeoId(currentVideo?.embedSrc || '');
   useEffect(() => {
     loadChampionAndVideos();
   }, [loadChampionAndVideos]);
 
-  const setRating = (id: string | number, val: number) => {
-    setRatings((r) => ({ ...r, [String(id)]: val }));
+
+  useEffect(() => {
+    if (currentVideo?.isDirectVideo && videoRef.current && currentVideo.embedSrc) {
+      videoRef.current.load();
+    }
+  }, [currentVideo?.isDirectVideo, currentVideo?.embedSrc]);
+
+   useEffect(() => {
+    if (embedInfo.isDirectVideo && videoRef.current && embedInfo.src) {
+      videoRef.current.load();
+    }
+  }, [embedInfo.isDirectVideo, embedInfo.src]);
+
+
+    useEffect(() => {
+    if (videoRef.current && currentVideo?.videoUrl) {
+      videoRef.current.load();
+    }
+  }, [currentVideo?.id, currentVideo?.videoUrl]);
+
+
+
+  useEffect(() => {
+  if (!vimeoId || !playerContainerRef.current) {
+    if (vimeoPlayerRef.current) {
+      vimeoPlayerRef.current.destroy().catch(() => {});
+      vimeoPlayerRef.current = null;
+    }
+    return;
+  }
+
+  let isCancelled = false;
+
+  const initPlayer = async () => {
+    if (vimeoPlayerRef.current) {
+      await vimeoPlayerRef.current.destroy().catch(() => {});
+      vimeoPlayerRef.current = null;
+    }
+
+    if (isCancelled || !playerContainerRef.current) return;
+
+    const player = new Player(playerContainerRef.current, {
+      id: Number(vimeoId),
+      responsive: true,
+      playsinline: true,
+    });
+
+    vimeoPlayerRef.current = player;
+
+    player.on('play', () => {
+      // Optional: trigger play or watch-log tracking here
+    });
+
+    player.on('ended', () => {
+      // Optional: mark video completed
+    });
   };
+
+  initPlayer();
+
+  return () => {
+    isCancelled = true;
+    if (vimeoPlayerRef.current) {
+      vimeoPlayerRef.current.destroy().catch(() => {});
+      vimeoPlayerRef.current = null;
+    }
+  };
+}, [vimeoId]);
+
+   
+
+   if (loading) {
+    return (
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '60vh', color: '#6b7280' }}>
+        Loading videos...
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '60vh', fontWeight: 500, color: '#374151' }}>
+        {error}
+      </div>
+    );
+  }
+
+
+  // const setRating = (id: string | number, val: number) => {
+  //   setRatings((r) => ({ ...r, [String(id)]: val }));
+  // };
 
   const getLangToggle = (videoId: string | number, lang: string): boolean => {
     const key = `${videoId}-${lang}`;
@@ -231,9 +435,6 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
       .toUpperCase()
       .slice(0, 2);
 
-  const displayed = sortAlpha
-    ? [...videos].sort((a, b) => a.title.localeCompare(b.title))
-    : videos;
 
   // Directly open the video link matching the selected header language (with fallback)
   const handleThumbnailClick = (video: LanguageModalVideo) => {
@@ -261,21 +462,7 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
   };
 
-  if (loading) {
-    return (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '60vh', color: '#6b7280' }}>
-        Loading videos...
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '60vh', fontWeight: 500, color: '#374151' }}>
-        {error}
-      </div>
-    );
-  }
+ 
 
 
   const handleRateVideo = async (videoId: string | number, val: number) => {
@@ -316,6 +503,55 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
     }));
   }
 };
+
+
+
+
+ 
+
+
+  const trackClick = (video: VideoItem, resolvedLang: 'EN' | 'SP') => {
+    if (!champion?.id) return;
+    api
+      .post(`${API_BASE_URL}/videos/track-click`, {
+        customer_id: champion.id,
+        video_id: String(video.id),
+        video_title: video.title || video.default_title || '',
+        language: resolvedLang,
+        count: 1,
+      })
+      .catch((err) => console.error('Failed to track video click:', err));
+  };
+
+  const handleSelectVideo = (video: VideoItem) => {
+    setSelectedVideoId(String(video.id));
+    const { url, lang } = resolveVideoUrl(video);
+    if (url) {
+      trackClick(video, lang);
+    }
+  };
+
+  const hasLanguage = (video: VideoItem, lang: 'EN' | 'SP'): boolean => {
+    if (getLangToggle(video.id, lang)) return true;
+    if (Array.isArray(video.streams) && video.streams.length > 0) {
+      return video.streams.some((s) => s.language?.toUpperCase() === lang);
+    }
+    if (Array.isArray(video.languages) && video.languages.length > 0) {
+      return video.languages.some((l) => l.toUpperCase() === lang);
+    }
+    return lang === 'EN';
+  };
+
+
+
+
+
+
+
+
+
+
+
 
   return (
     <div>
@@ -410,87 +646,68 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
       </header>
 
       {/* Video Table */}
-      <div
-        className="recipients-list-wrap"
-        style={{
-          width: '100%',
-          backgroundColor: '#ffffff',
-          borderRadius: 8,
-          border: '1px solid #e5e7eb',
-          overflowX: 'auto',
-        }}
-      >
-        <div style={{ minWidth: 720 }}>
-          {/* Header Row */}
-          <div
-            className="recipients-list-header"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '200px 250px 200px 60px 60px minmax(200px, 1fr)',
-              alignItems: 'center',
-              padding: '10px 12px',
-              backgroundColor: '#f9fafb',
-              borderBottom: '1px solid #e5e7eb',
-              fontSize: 12,
-              fontWeight: 600,
-              color: '#6b7280',
-            }}
-          >
-            <div>View</div>
-            <div>Title</div>
-            <div>My Star Rating</div>
-            <div style={{ textAlign: 'center' }}>EN</div>
-            <div style={{ textAlign: 'center' }}>SP</div>
-            <div>Description</div>
+      <div className="row g-4">
+      <div className="col-12 col-xl-6">
+        <aside className="playlist" aria-label="Video playlist">
+          <div className="panel-heading">
+            <h2>Video Library</h2>
+            <p>Select a video to watch</p>
           </div>
 
-          {/* Video Rows */}
-          <div className="recipients-list-body">
-            {displayed.map((vid) => (
-              <div
-                key={vid.id}
-                className="recipients-list-row"
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '200px 250px 200px 60px 60px minmax(200px, 1fr)',
-                  alignItems: 'center',
-                  padding: '10px 12px',
-                  borderBottom: '1px solid #f3f4f6',
-                }}
-              >
-                {/* Thumbnail */}
-                <div style={{ paddingRight: 8 }}>
-                  <div
-                    className="video-thumb"
-                    onClick={() => handleThumbnailClick(vid)}
-                    title={`Click to watch in ${selectedLanguage === 'EN' ? 'English' : 'Spanish'}`}
-                    style={{
-                      width: 110,
-                      height: 64,
-                      borderRadius: 6,
-                      overflow: 'hidden',
-                      cursor: 'pointer',
-                      position: 'relative',
-                      backgroundColor: '#f3f4f6',
-                    }}
+          <div className="video-list-wrapper">
+         <div className="video-list" id="videoList">
+                {displayed.map((vid) => {
+                  const isActive = String(vid.id) === String(activeVideo?.id);
+                  const hasEN = hasLanguage(vid, 'EN');
+                  const hasSP = hasLanguage(vid, 'SP');
+
+                  return (
+                    <div
+                      key={vid.id}
+                      role="button"
+                      tabIndex={0}
+                      className={`video-item${isActive ? ' active' : ''}`}
+                      aria-pressed={isActive}
+                      onClick={() => handleSelectVideo(vid)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleSelectVideo(vid);
+                        }
+                      }}
+                    >
+                      {/* Thumbnail box with centered play icon */}
+                    <span
+                    className="thumbnail"
+                    style={
+                      vid.thumbnail
+                        ? {
+                            backgroundImage: `linear-gradient(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.35)), url("${vid.thumbnail}")`,
+                            backgroundSize: 'cover',
+                            backgroundPosition: 'center',
+                          }
+                        : undefined
+                    }
                   >
-                    {vid.thumbnail ? (
-                      <img
+                    <span className="play-icon" />
+                  </span>
+
+                        {/* {vid.thumbnail ? (
+                      <img className='thumbnail'
                         src={vid.thumbnail}
                         alt={vid.title}
-                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                        style={{ width: '50%', height: '50%', objectFit: 'cover', display: 'block' }}
                       />
                     ) : (
                       <div
                         style={{
-                          width: '100%',
-                          height: '100%',
+                          width: '20%',
+                          height: '20%',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
                         }}
-                      >
-                        <svg
+                      >  <svg
                           width="14"
                           height="14"
                           viewBox="0 0 24 24"
@@ -501,81 +718,151 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
                           <polygon points="5 3 19 12 5 21 5 3" />
                         </svg>
                       </div>
-                    )}
-                  </div>
-                </div>
+                    )} */}
 
-                {/* Title + Category */}
-                <div style={{ paddingRight: 8 }}>
-                  <div
-                    style={{
-                      fontWeight: 700,
-                      color: '#111827',
-                      fontSize: 13,
-                      lineHeight: 1.3,
-                    }}
-                  >
-                    {vid.title}
-                  </div>
-                  <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 2 }}>
-                    {vid.category}
-                  </div>
-                </div>
+                      {/* Title & Category */}
+                      <span className="video-info">
+                        <strong>{vid.title}</strong>
+                        <small>{vid.category}</small>
+                      </span>
 
-                {/* Stars */}
-                <div style={{ paddingRight: 8 }}>
-                  <StarRating
-                    value={ratings[String(vid.id)] ?? vid.rating ?? 0}
-                    onChange={(val) => handleRateVideo(vid.id, val)}
-                  />
-                </div>
+                      {/* Stars & Language Checkboxes */}
+                      <span className="video-meta">
+                        <StarRating
+                          value={ratings[String(vid.id)] ?? vid.rating ?? 0}
+                          onChange={(val) => handleRateVideo(vid.id, val)}
+                        />
+                       <span
+                          role="button"
+                          tabIndex={0}
+                          className={`language-check${
+                            getLangToggle(vid.id, 'English') || getLangToggle(vid.id, 'EN') ? '' : ' unchecked'
+                          }`}
+                          title="English"
+                          aria-label="Toggle English"
+                          aria-pressed={getLangToggle(vid.id, 'English') || getLangToggle(vid.id, 'EN')}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleLang(vid.id, 'EN');
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              toggleLang(vid.id, 'EN');
+                            }
+                          }}
+                        >
+                          ☑
+                        </span>
 
-                {/* EN */}
-                <div style={{ textAlign: 'center', padding: '0 4px' }}>
-                  <input
-                    type="checkbox"
-                    checked={getLangToggle(vid.id, 'English') || getLangToggle(vid.id, 'EN')}
-                    onChange={() => toggleLang(vid.id, 'EN')}
-                    style={{
-                      accentColor: '#f97316',
-                      width: 15,
-                      height: 15,
-                      cursor: 'pointer',
-                    }}
-                  />
-                </div>
+                        {/* SP */}
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          className={`language-check${
+                            getLangToggle(vid.id, 'Spanish') || getLangToggle(vid.id, 'SP') ? '' : ' unchecked'
+                          }`}
+                          title="Spanish"
+                          aria-label="Toggle Spanish"
+                          aria-pressed={getLangToggle(vid.id, 'Spanish') || getLangToggle(vid.id, 'SP')}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleLang(vid.id, 'SP');
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              toggleLang(vid.id, 'SP');
+                            }
+                          }}
+                        >
+                          ☑
+                        </span>
+                     
+                      </span>
 
-                {/* SP */}
-                <div style={{ textAlign: 'center', padding: '0 4px' }}>
-                  <input
-                    type="checkbox"
-                    checked={getLangToggle(vid.id, 'Spanish') || getLangToggle(vid.id, 'SP')}
-                    onChange={() => toggleLang(vid.id, 'SP')}
-                    style={{
-                      accentColor: '#f97316',
-                      width: 15,
-                      height: 15,
-                      cursor: 'pointer',
-                    }}
-                  />
-                </div>
-
-                {/* Description */}
-                <div
-                  style={{
-                    padding: '0 8px',
-                    fontSize: 12,
-                    color: '#374151',
-                    lineHeight: 1.5,
-                  }}
-                >
-                  {vid.description}
-                </div>
+                      {/* Description */}
+                      <span className="video-description">
+                        {vid.description}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
-            ))}
-          </div>
-        </div>
+            </div>         
+        </aside>
       </div>
+
+      <div className="col-12 col-xl-6">
+        <section className="player-panel" aria-label="Selected video">
+          <div className="player-header">
+            <div>
+              <h1 id="currentTitle">{currentVideo?.title || 'Select a video'}</h1>
+              <p id="currentCategory">{currentVideo?.category || 'General'}</p>
+            </div>
+
+            <span className="now-playing">NOW PLAYING</span>
+          </div>
+
+          {/* <div className="video-wrap">           
+            <video
+              ref={videoRef}
+              id="mainVideo"
+              controls
+              playsInline
+              preload="metadata"
+            >
+              <source src={currentVideo?.videoUrl} type="video/mp4" />
+              Your browser does not support HTML video.
+            </video>
+          </div> */}
+
+          {/* <div className="video-wrap">
+              {!currentVideo?.embedSrc ? (
+                <div style={{ padding: 48, textAlign: 'center', color: '#9ca3af' }}>
+                  No playable stream URL available for this video.
+                </div>
+              ) : currentVideo.isDirectVideo ? (
+                <video
+                  ref={videoRef}
+                  id="mainVideo"
+                  key={currentVideo.embedSrc}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  poster={currentVideo.thumbnail}
+                >
+                  <source src={currentVideo.embedSrc} type="video/mp4" />
+                  Your browser does not support HTML video.
+                </video>
+              ) : (
+                <iframe
+                  src={currentVideo.embedSrc}
+                  title={currentVideo.title || 'Selected Video'}
+                  allow="autoplay; fullscreen; picture-in-picture"
+                  allowFullScreen
+                />
+              )}
+            </div> */}
+
+             <div className="video-wrap">
+                    <video id="mainVideo" controls playsInline preload="metadata">
+                        <source src="https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4" type="video/mp4"/>
+                        Your browser does not support HTML video.
+                    </video>
+                </div>
+
+          <div className="video-description">
+            <h3>About this video</h3>
+            <p id="currentDescription">
+                {currentVideo?.description || 'No description available.'}
+              </p>
+          </div>
+        </section>
+      </div>
+    </div>
     </div>
   );
 }
