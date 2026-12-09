@@ -2,13 +2,14 @@
 # from typing import Optional
 # from sqlalchemy import func, desc
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import logging
+from fastapi import APIRouter, Depends, HTTPException, status, Request, Query
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, desc, case
 from datetime import date, timedelta
-from app.schemas import ChampionVideoCreate,VideoPublishUpdate
+from app.schemas import WatchLogRequest
 
-from app.models import ChampionVideoModel, CustomerModel
+from app.models import VideoWatchLog
 
 from typing import List, Optional
 from app.auth import verify_access_token
@@ -19,6 +20,7 @@ from app.db import get_db
 from app.models import User, Role, Permission
 from app import models, schemas
 
+logger = logging.getLogger("uvicorn.error")
 
 router = APIRouter(prefix="/api/videos")
 
@@ -544,4 +546,68 @@ def get_dashboard_stats(
         "viewsByVideo": views_by_video,
         "categoryPerformance": category_performance,
         "recentActivities": recent_activities,
+    }
+
+
+@router.post("/watch-log")
+def log_video_watch(
+    payload: WatchLogRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    client_ip = (
+        request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        or (request.client.host if request.client else None)
+    )
+
+    entry = VideoWatchLog(
+        customer_id=payload.customer_id,
+        project_id=payload.project_id,
+        video_id=payload.video_id,
+        language=(payload.language or "EN").upper(),
+        event_type=payload.event_type,
+        watch_time_seconds=max(0, payload.position_seconds),
+        completed=payload.completed,
+        ip_address=client_ip,
+    )
+    db.add(entry)
+    db.commit()
+    db.refresh(entry)
+
+    return {"id": entry.id, "status": "saved", "event_type": entry.event_type}
+
+
+@router.get("/watch-log")
+def get_latest_watch_log(
+    customer_id: int = Query(...),
+    video_id: int = Query(...),
+    language: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    query = db.query(VideoWatchLog).filter(
+        VideoWatchLog.customer_id == customer_id,
+        VideoWatchLog.video_id == video_id,
+    )
+    if language:
+        query = query.filter(VideoWatchLog.language == language)
+
+    #logger.info("Compiled SQL: %s", str(query.statement.compile(engine)))
+
+    latest = query.order_by(desc(VideoWatchLog.id)).first()
+
+    if not latest:
+        return {
+            "found": False,
+            "watch_time_seconds": 0,
+            "completed": False,
+            "event_type": None,
+        }
+
+    saved_pos = float(latest.watch_time_seconds or 0)
+    return {
+        "found": True,
+        "watch_time_seconds": 0 if latest.completed else saved_pos,
+        "completed": bool(latest.completed),
+        "event_type": latest.event_type,
+        "language": latest.language,
     }

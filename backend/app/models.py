@@ -199,5 +199,26 @@ class VideoClickModel(Base):
     clicked_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
 
 
+class VideoWatchLog(Base):
+    __tablename__ = "video_watch_logs"  # Replace with your actual table name
+
+    id = Column(Integer, primary_key=True, index=True)
+    customer_id = Column(Integer, nullable=False, index=True)
+    project_id = Column(Integer, nullable=True, index=True)
+    video_id = Column(Integer, nullable=False, index=True)
+    language = Column(String(10), nullable=False, default="EN")
+    event_type = Column(String(20), nullable=False)  # "play" | "pause" | "ended"
+    watch_time_seconds = Column(Integer, nullable=False, default=0)
+    completed = Column(Boolean, nullable=False, default=False)
+    ip_address = Column(String(45), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
 
           
