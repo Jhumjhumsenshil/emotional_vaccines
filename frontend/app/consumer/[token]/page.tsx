@@ -28,8 +28,10 @@ export interface VideoItem {
   category: string;
   rating?: number;
   languages?: string[];
+  selected_language?: string;
   description?: string;
   thumbnail?: string;
+  video_url?: string;
   streams?: Array<{
     language: string;
     stream_url?: string;
@@ -44,11 +46,6 @@ interface ConsumerPageProps {
   params: Promise<{ token: string }>;
 }
 
-interface VideoLibraryPlayerProps {
-  videos?: VideoItem[];
-  onSelectVideo?: (video: VideoItem) => void;
-}
-
 // ── Star Rating ───────────────────────────────────────────────────────────
 interface StarRatingProps {
   value: number;
@@ -59,20 +56,23 @@ function StarRating({ value, onChange }: StarRatingProps) {
   const [hovered, setHovered] = useState<number | null>(null);
   const display = hovered ?? value;
   return (
-    <div style={{ display: 'flex', gap: 2 }}>
+    <div style={{ display: 'flex', gap: 2 }} onClick={(e) => e.stopPropagation()}>
       {[1, 2, 3, 4, 5].map((star) => (
         <svg
           key={star}
-          width="12"
-          height="12"
+          width="14"
+          height="14"
           viewBox="0 0 24 24"
-          fill={star <= display ? '#d1d5db' : 'none'}
-          stroke="#d1d5db"
+          fill={star <= display ? '#f59e0b' : 'none'}
+          stroke={star <= display ? '#f59e0b' : '#d1d5db'}
           strokeWidth="1.5"
           style={{ cursor: 'pointer', transition: 'fill 0.1s' }}
           onMouseEnter={() => setHovered(star)}
           onMouseLeave={() => setHovered(null)}
-          onClick={() => onChange && onChange(star)}
+          onClick={(e) => {
+            e.stopPropagation();
+            onChange?.(star);
+          }}
         >
           <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
         </svg>
@@ -81,83 +81,110 @@ function StarRating({ value, onChange }: StarRatingProps) {
   );
 }
 
-// Helper to convert Vimeo page URLs into embeddable player URLs if needed
-function toEmbeddableUrl(rawUrl: string): { isDirectVideo: boolean; src: string } {
-  if (!rawUrl) return { isDirectVideo: true, src: '' };
-  const clean = rawUrl.trim();
-  if (/\.(mp4|webm|ogg)(\?.*)?$/i.test(clean)) {
-    return { isDirectVideo: true, src: clean };
+// ── Media URL Parser (preserves Vimeo unlisted ?h= hash) ──────────────────
+function parseMediaUrl(rawUrl: string): {
+  isDirectVideo: boolean;
+  isVimeo: boolean;
+  embedUrl: string;
+} {
+  if (!rawUrl) {
+    return { isDirectVideo: true, isVimeo: false, embedUrl: '' };
   }
-  const vimeoMatch = clean.match(/vimeo\.com\/(?:video\/)?(\d+)/i);
+
+  const clean = rawUrl.trim();
+
+  //console.log('url', clean);
+
+  if (/\.(mp4|webm|ogg)(\?.*)?$/i.test(clean)) {
+    return { isDirectVideo: true, isVimeo: false, embedUrl: clean };
+  }
+
+  // Matches:
+  // - https://vimeo.com/123456789
+  // - https://vimeo.com/123456789/abcdef1234
+  // - https://player.vimeo.com/video/123456789?h=abcdef1234
+  const vimeoMatch = clean.match(
+    /vimeo\.com\/(?:video\/)?(\d+)(?:\/([a-zA-Z0-9]+))?/i
+  );
+
+   //console.log('url1', vimeoMatch);
   if (vimeoMatch?.[1]) {
+    const videoId = vimeoMatch[1];
+    const pathHash = vimeoMatch[2];
+    let queryHash = '';
+
+    try {
+      const parsed = new URL(clean);
+      queryHash = parsed.searchParams.get('h') || '';
+    } catch {
+      // Ignore partial URLs
+    }
+
+    const hash = pathHash || queryHash;
+    const embedUrl = hash
+      ? `https://player.vimeo.com/video/${videoId}?h=${hash}`
+      : `https://player.vimeo.com/video/${videoId}`;
+
+
+    //  const embedUrl = hash
+    //    ? `https://vimeo.com/video/${videoId}?h=${hash}`
+    //    : `https://vimeo.com/video/${videoId}`;
+
+    //const embedUrl = vimeoMatch;
+
+
+      // console.log('url3', embedUrl);
+
     return {
       isDirectVideo: false,
-      src: `https://player.vimeo.com/video/${vimeoMatch[1]}`,
+      isVimeo: true,
+      embedUrl,
     };
+
+   
   }
-  return { isDirectVideo: false, src: clean };
+
+  return { isDirectVideo: false, isVimeo: false, embedUrl: clean };
 }
 
-export function VideoLibraryPlayer({
-  videos = [],
-  onSelectVideo,
-}: VideoLibraryPlayerProps) {
-  const [selectedId, setSelectedId] = useState<string>(
-    videos[0]?.id !== undefined ? String(videos[0].id) : ''
-  );
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-
-  const currentVideo =
-    videos.find((v) => String(v.id) === selectedId) || videos[0];
 
 
-  const resolvedUrl =
-    currentVideo?.videoUrl ||
-    currentVideo?.video_url ||
-    currentVideo?.streams?.[0]?.stream_url ||
-    currentVideo?.streams?.[0]?.url ||
-    currentVideo?.streams?.[0]?.video_url ||
-    '';
-
-  useEffect(() => {
-    if (videoRef.current && resolvedUrl) {
-      videoRef.current.load();
-    }
-  }, [currentVideo?.id, resolvedUrl]);
-
-  const handleSelect = (video: VideoItem) => {
-    setSelectedId(String(video.id));
-    onSelectVideo?.(video);
-  };
-}
-
-function extractVimeoId(rawUrl: string): string | null {
-  if (!rawUrl) return null;
-  const match = rawUrl.trim().match(/vimeo\.com\/(?:video\/)?(\d+)/i);
-  return match?.[1] ?? null;
-}
 
 // ── Main Page ─────────────────────────────────────────────────────────────
 export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
   const { token } = use(params);
 
-  // 1. All useState & useRef hooks at the top
   const [champion, setChampion] = useState<Champion | null>(null);
   const [videos, setVideos] = useState<VideoItem[]>(FALLBACK_RECIPIENT_VIDEOS);
   const [selectedVideoId, setSelectedVideoId] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+
   const [selectedLanguage, setSelectedLanguage] = useState<'EN' | 'SP'>('EN');
   const [sortAlpha, setSortAlpha] = useState<boolean>(false);
   const [ratings, setRatings] = useState<Record<string, number>>({});
   const [langToggles, setLangToggles] = useState<Record<string, boolean>>({});
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
-
-  const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000';
-
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
   const vimeoPlayerRef = useRef<Player | null>(null);
 
+ const vimeoIframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  type WatchEventType = 'play' | 'pause' | 'ended';
+
+const lastWatchLogRef = useRef<{ key: string; at: number } | null>(null);
+
+const [resumeFromSec, setResumeFromSec] = useState<number>(0);
+const resumeFromSecRef = useRef<number>(0);
+resumeFromSecRef.current = resumeFromSec;
+const hasAppliedResumeRef = useRef<string | null>(null);
+
+
+
+  const API_BASE_URL = (
+    process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000'
+  ).replace(/\/+$/, '');
 
   const getDefaultVideos = useCallback(async () => {
     try {
@@ -185,7 +212,6 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
     }
   }, [API_BASE_URL]);
 
-  // Fetch Champion details + Saved Videos and merge with default videos
   const loadChampionAndVideos = useCallback(async () => {
     if (!token) return;
     setLoading(true);
@@ -204,6 +230,7 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
 
       const savedVideos: VideoItem[] = Array.isArray(videosRes.data) ? videosRes.data : [];
       const videoMap = new Map<string, VideoItem>();
+      const initialRatings: Record<string, number> = {};
 
       defaultVideos.forEach((video) => {
         videoMap.set(String(video.id), video);
@@ -212,6 +239,9 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
       savedVideos.forEach((video: any) => {
         const key = String(video.id);
         const existing = videoMap.get(key);
+        if (typeof video.rating === 'number' && video.rating > 0) {
+          initialRatings[key] = video.rating;
+        }
         videoMap.set(key, {
           ...existing,
           ...video,
@@ -258,7 +288,11 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
         }
       }
 
+      setRatings((prev) => ({ ...initialRatings, ...prev }));
       setVideos(mergedVideos);
+      if (mergedVideos.length > 0) {
+        setSelectedVideoId((prev) => prev || String(mergedVideos[0].id));
+      }
     } catch (err: any) {
       console.error('Failed to load champion video list:', err);
       setError('Invalid or Expired Content Champion Link');
@@ -267,19 +301,32 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
     }
   }, [API_BASE_URL, getDefaultVideos, token]);
 
-
-    const resolveVideoUrl = useCallback(
+  const resolveVideoUrl = useCallback(
     (video: VideoItem | null): { url: string; lang: 'EN' | 'SP' } => {
       if (!video) return { url: '', lang: selectedLanguage };
+
       const modalVid = video as unknown as LanguageModalVideo;
-      const preferredUrl = getLanguageUrl(modalVid, selectedLanguage);
       const fallbackLang: 'EN' | 'SP' = selectedLanguage === 'EN' ? 'SP' : 'EN';
-      const fallbackUrl = getLanguageUrl(modalVid, fallbackLang);
+
+      // Helper to extract URL directly from streams array if getLanguageUrl misses a field
+      const findStreamUrl = (langCode: 'EN' | 'SP') => {
+        const aliases = langCode === 'EN' ? ['EN', 'ENGLISH'] : ['SP', 'ES', 'SPANISH'];
+        const match = video.streams?.find((s) =>
+          aliases.includes((s.language || '').trim().toUpperCase())
+        );
+        return match?.stream_url || match?.video_url || match?.url || '';
+      };
+
+      const preferredUrl =
+        getLanguageUrl(modalVid, selectedLanguage) || findStreamUrl(selectedLanguage);
+      const fallbackUrl =
+        getLanguageUrl(modalVid, fallbackLang) || findStreamUrl(fallbackLang);
       const directFallback =
         video.video_url ||
+        video.videoUrl ||
         video.streams?.[0]?.stream_url ||
-        video.streams?.[0]?.url ||
         video.streams?.[0]?.video_url ||
+        video.streams?.[0]?.url ||
         '';
 
       return {
@@ -292,107 +339,249 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
 
 
   
+
   const displayed = sortAlpha
-    ? [...videos].sort((a, b) => a.title.localeCompare(b.title))
+    ? [...videos].sort((a, b) => (a.title || '').localeCompare(b.title || ''))
     : videos;
 
-
-    const activeVideo =
+  const activeVideo =
     displayed.find((v) => String(v.id) === String(selectedVideoId)) ||
     displayed[0] ||
     null;
 
   const activeMedia = resolveVideoUrl(activeVideo);
-  const embedInfo = toEmbeddableUrl(activeMedia.url);
+  const mediaInfo = parseMediaUrl(activeMedia.url);
 
   const currentVideo = activeVideo
     ? {
         ...activeVideo,
         videoUrl: activeMedia.url,
-        embedSrc: embedInfo.src,
-        isDirectVideo: embedInfo.isDirectVideo,
+        embedUrl: mediaInfo.embedUrl,
+        isDirectVideo: mediaInfo.isDirectVideo,
+        isVimeo: mediaInfo.isVimeo,
         resolvedLang: activeMedia.lang,
       }
     : null;
 
 
- const vimeoId = extractVimeoId(currentVideo?.embedSrc || '');
+  const sendWatchLog = useCallback(
+  async (
+    eventType: WatchEventType,
+    seconds = 0,
+    videoOverride?: typeof currentVideo
+  ) => {
+    const targetVideo = videoOverride ?? currentVideo;
+    if (!targetVideo || !champion?.id) return;
+
+    const safeSeconds = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
+    const dedupeKey = `${targetVideo.id}-${eventType}-${safeSeconds}`;
+    const now = Date.now();
+
+    // Prevent duplicate bursts within 400ms for the same event & second
+    if (
+      lastWatchLogRef.current &&
+      lastWatchLogRef.current.key === dedupeKey &&
+      now - lastWatchLogRef.current.at < 400
+    ) {
+      return;
+    }
+    lastWatchLogRef.current = { key: dedupeKey, at: now };
+
+    try {
+      await api.post(`${API_BASE_URL}/videos/watch-log`, {
+        customer_id: champion.id,
+        video_id: String(targetVideo.id),
+        video_title: targetVideo.title || '',
+        language: targetVideo.resolvedLang || selectedLanguage,
+        event_type: eventType,
+        position_seconds: safeSeconds,
+        completed: eventType === 'ended',
+      });
+    } catch (err) {
+      console.error(`Failed to send ${eventType} watch log:`, err);
+    }
+  },
+  [API_BASE_URL, champion?.id, currentVideo, selectedLanguage]
+);
+
   useEffect(() => {
     loadChampionAndVideos();
   }, [loadChampionAndVideos]);
 
+  // Reload HTML5 <video> when a direct .mp4 URL changes
+  useEffect(() => {
+    if (currentVideo?.isDirectVideo && videoRef.current && currentVideo.embedUrl) {
+      videoRef.current.load();
+    }
+  }, [currentVideo?.isDirectVideo, currentVideo?.embedUrl]);
+
+
+  const currentVideoRef = useRef(currentVideo);
+currentVideoRef.current = currentVideo;
+
+  // Mount / destroy @vimeo/player SDK when a Vimeo URL is selected
+  useEffect(() => {
+    if (
+      loading ||
+      error ||
+      !currentVideo?.isVimeo ||
+      !currentVideo?.embedUrl ||
+      !vimeoIframeRef.current
+    ) {
+      if (vimeoPlayerRef.current) {
+        vimeoPlayerRef.current.destroy().catch(() => {});
+        vimeoPlayerRef.current = null;
+      }
+      return;
+    }
+
+    let isCancelled = false;
+    let isMounted = true;
+
+    const player = new Player(vimeoIframeRef.current);
+  vimeoPlayerRef.current = player;
+
+
+  const applyVimeoResumeIfNeeded = async (player: Player) => {
+  const targetSec = resumeFromSecRef.current;
+  const vid = currentVideoRef.current;
+  if (!vid || targetSec <= 2) return;
+
+  const sessionKey = `${vid.id}-${vid.resolvedLang || selectedLanguage}`;
+  if (hasAppliedResumeRef.current === sessionKey) return;
+
+  hasAppliedResumeRef.current = sessionKey;
+  try {
+    await player.ready();
+    await player.setCurrentTime(targetSec);
+  } catch (err) {
+    console.warn('Vimeo seek to saved position failed:', err);
+  }
+};
+
+
+player.ready().then(() => {
+  if (isMounted && resumeFromSecRef.current > 2) {
+    applyVimeoResumeIfNeeded(player);
+  }
+}).catch(() => {});
+
+      const handleVimeoPlay = async (data: { seconds?: number }) => {
+        if (!isMounted) return;
+
+          const vid = currentVideoRef.current;
+          const sessionKey = `${vid?.id}-${vid?.resolvedLang || selectedLanguage}`;
+          const targetSec = resumeFromSecRef.current;
+
+          if (targetSec > 2 && hasAppliedResumeRef.current !== sessionKey) {
+            hasAppliedResumeRef.current = sessionKey;
+            try {
+              await player.setCurrentTime(targetSec);
+              sendWatchLog('play', targetSec, vid);
+              return;
+            } catch {
+              // Fall through to normal play log if seek fails
+            }
+          }
+
+          sendWatchLog('play', data?.seconds ?? 0, vid);
+  };
+
+  const handleVimeoPause = (data: { seconds?: number }) => {
+    if (isMounted) sendWatchLog('pause', data?.seconds ?? 0, currentVideoRef.current);
+  };
+
+  const handleVimeoEnded = (data: { seconds?: number; duration?: number }) => {
+    if (isMounted) {
+      sendWatchLog('ended', data?.seconds ?? data?.duration ?? 0, currentVideoRef.current);
+    }
+  };
+
+    // const initPlayer = async () => {
+    //   if (vimeoPlayerRef.current) {
+    //     await vimeoPlayerRef.current.destroy().catch(() => {});
+    //     vimeoPlayerRef.current = null;
+    //   }
+
+    //   if (isCancelled || !playerContainerRef.current) return;
+
+    //   try {
+    //     const player = new Player(playerContainerRef.current, {
+    //       url: currentVideo.embedUrl as any,
+    //       responsive: true,
+    //       playsinline: true,
+    //     });
+
+    //     vimeoPlayerRef.current = player;
+
+    //     player.on('play', handleVimeoPlay);
+    //     player.on('pause', handleVimeoPause);
+    //     player.on('ended', handleVimeoEnded);
+    //   } catch (playerErr) {
+    //     console.error('Vimeo Player initialization failed:', playerErr);
+    //   }
+    // };
+
+    // initPlayer();
+
+  player.on('play', handleVimeoPlay);
+  player.on('pause', handleVimeoPause);
+  player.on('ended', handleVimeoEnded);
+
+    return () => {
+      isMounted = false;
+    vimeoPlayerRef.current = null;
+   try {
+      player.off('play', handleVimeoPlay);
+      player.off('pause', handleVimeoPause);
+      player.off('ended', handleVimeoEnded);
+    } catch {
+      // Ignore listener cleanup errors if frame is already gone
+    }
+
+    // Let React unmount the keyed <iframe> cleanly rather than letting Vimeo remove React's node
+    player.unload().catch(() => {});
+  };
+  }, [loading, error, currentVideo?.isVimeo, currentVideo?.embedUrl, sendWatchLog]);
+
 
   useEffect(() => {
-    if (currentVideo?.isDirectVideo && videoRef.current && currentVideo.embedSrc) {
-      videoRef.current.load();
-    }
-  }, [currentVideo?.isDirectVideo, currentVideo?.embedSrc]);
-
-   useEffect(() => {
-    if (embedInfo.isDirectVideo && videoRef.current && embedInfo.src) {
-      videoRef.current.load();
-    }
-  }, [embedInfo.isDirectVideo, embedInfo.src]);
-
-
-    useEffect(() => {
-    if (videoRef.current && currentVideo?.videoUrl) {
-      videoRef.current.load();
-    }
-  }, [currentVideo?.id, currentVideo?.videoUrl]);
-
-
-
-  useEffect(() => {
-  if (!vimeoId || !playerContainerRef.current) {
-    if (vimeoPlayerRef.current) {
-      vimeoPlayerRef.current.destroy().catch(() => {});
-      vimeoPlayerRef.current = null;
-    }
+  const numericVideoId = Number(currentVideo?.id);
+  const customerId = champion?.id;
+  if (!customerId || !Number.isFinite(numericVideoId)) {
+    setResumeFromSec(0);
     return;
   }
 
-  let isCancelled = false;
+  let cancelled = false;
+  const lang = currentVideo?.resolvedLang || selectedLanguage;
 
-  const initPlayer = async () => {
-    if (vimeoPlayerRef.current) {
-      await vimeoPlayerRef.current.destroy().catch(() => {});
-      vimeoPlayerRef.current = null;
-    }
-
-    if (isCancelled || !playerContainerRef.current) return;
-
-    const player = new Player(playerContainerRef.current, {
-      id: Number(vimeoId),
-      responsive: true,
-      playsinline: true,
+  api
+    .get(`${API_BASE_URL}/videos/watch-log`, {
+      params: {
+        customer_id: customerId,
+        video_id: numericVideoId,
+        language: lang,
+      },
+    })
+    .then((res) => {
+      if (cancelled) return;
+      const savedSec = Number(res.data?.watch_time_seconds ?? 0);
+      const isDone = Boolean(res.data?.completed);
+      setResumeFromSec(!isDone && savedSec > 2 ? savedSec : 0);
+      hasAppliedResumeRef.current = null;
+    })
+    .catch((err) => {
+      console.warn('Could not load saved watch position:', err);
+      if (!cancelled) setResumeFromSec(0);
     });
-
-    vimeoPlayerRef.current = player;
-
-    player.on('play', () => {
-      // Optional: trigger play or watch-log tracking here
-    });
-
-    player.on('ended', () => {
-      // Optional: mark video completed
-    });
-  };
-
-  initPlayer();
 
   return () => {
-    isCancelled = true;
-    if (vimeoPlayerRef.current) {
-      vimeoPlayerRef.current.destroy().catch(() => {});
-      vimeoPlayerRef.current = null;
-    }
+    cancelled = true;
   };
-}, [vimeoId]);
+}, [champion?.id, currentVideo?.id, currentVideo?.resolvedLang, selectedLanguage]);
 
-   
-
-   if (loading) {
+  if (loading) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '60vh', color: '#6b7280' }}>
         Loading videos...
@@ -407,11 +596,6 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
       </div>
     );
   }
-
-
-  // const setRating = (id: string | number, val: number) => {
-  //   setRatings((r) => ({ ...r, [String(id)]: val }));
-  // };
 
   const getLangToggle = (videoId: string | number, lang: string): boolean => {
     const key = `${videoId}-${lang}`;
@@ -435,81 +619,6 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
       .toUpperCase()
       .slice(0, 2);
 
-
-  // Directly open the video link matching the selected header language (with fallback)
-  const handleThumbnailClick = (video: LanguageModalVideo) => {
-    const preferredUrl = getLanguageUrl(video, selectedLanguage);
-    const fallbackLang: 'EN' | 'SP' = selectedLanguage === 'EN' ? 'SP' : 'EN';
-    const fallbackUrl = getLanguageUrl(video, fallbackLang);
-
-    const targetUrl = preferredUrl || fallbackUrl;
-    const resolvedLang: 'EN' | 'SP' = preferredUrl ? selectedLanguage : fallbackLang;
-
-    if (!targetUrl) return;
-
-    if (champion?.id) {
-      api
-        .post(`${API_BASE_URL}/videos/track-click`, {
-          customer_id: champion.id,
-          video_id: String(video.id),
-          video_title: video.title || video.default_title || '',
-          language: resolvedLang,
-          count: 1,
-        })
-        .catch((err) => console.error('Failed to track video click:', err));
-    }
-
-    window.open(targetUrl, '_blank', 'noopener,noreferrer');
-  };
-
- 
-
-
-  const handleRateVideo = async (videoId: string | number, val: number) => {
-  const videoIdStr = String(videoId);
-  const previousRating = ratings[videoIdStr];
-
-  // 1. Optimistic UI update so the star highlights immediately
-  setRatings((prev) => ({ ...prev, [videoIdStr]: val }));
-
-  if (!champion?.id) return;
-
-  try {
-    const vid = videos.find((v) => String(v.id) === videoIdStr);
-    const selectedLang = getLangToggle(videoIdStr, 'SP') ? 'SP' : 'EN';
-
-    const res = await fetch(
-      `${API_BASE_URL}/videos/champions/${champion.id}/videos`,
-      {
-        method: 'POST', // or PATCH /videos/champions/${championId}/videos/${videoIdStr}
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          video_id: Number(videoId),
-          rating: val,
-          selected_language: vid?.selected_language || selectedLang,
-        }),
-      }
-    );
-
-    if (!res.ok) {
-      throw new Error(`Failed to save rating (${res.status})`);
-    }
-  } catch (err) {
-    console.error('Error saving video rating:', err);
-    // Revert optimistic update on failure
-    setRatings((prev) => ({
-      ...prev,
-      [videoIdStr]: previousRating ?? 0,
-    }));
-  }
-};
-
-
-
-
- 
-
-
   const trackClick = (video: VideoItem, resolvedLang: 'EN' | 'SP') => {
     if (!champion?.id) return;
     api
@@ -531,25 +640,44 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
     }
   };
 
-  const hasLanguage = (video: VideoItem, lang: 'EN' | 'SP'): boolean => {
-    if (getLangToggle(video.id, lang)) return true;
-    if (Array.isArray(video.streams) && video.streams.length > 0) {
-      return video.streams.some((s) => s.language?.toUpperCase() === lang);
+  const handleRateVideo = async (videoId: string | number, val: number) => {
+    const videoIdStr = String(videoId);
+    const previousRating = ratings[videoIdStr];
+
+    setRatings((prev) => ({ ...prev, [videoIdStr]: val }));
+
+    if (!champion?.id) return;
+
+    try {
+      const vid = videos.find((v) => String(v.id) === videoIdStr);
+      const selectedLang = getLangToggle(videoIdStr, 'SP') ? 'SP' : 'EN';
+
+      const res = await fetch(
+        `${API_BASE_URL}/videos/champions/${champion.id}/videos`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            video_id: Number(videoId),
+            rating: val,
+            selected_language: vid?.selected_language || selectedLang,
+          }),
+        }
+      );
+
+      if (!res.ok) {
+        throw new Error(`Failed to save rating (${res.status})`);
+      }
+    } catch (err) {
+      console.error('Error saving video rating:', err);
+      setRatings((prev) => ({
+        ...prev,
+        [videoIdStr]: previousRating ?? 0,
+      }));
     }
-    if (Array.isArray(video.languages) && video.languages.length > 0) {
-      return video.languages.some((l) => l.toUpperCase() === lang);
-    }
-    return lang === 'EN';
   };
 
-
-
-
-
-
-
-
-
+  
 
 
 
@@ -576,10 +704,7 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
           </div>
 
           <div className="header-title-left" style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            <button
-              className="hamburger-btn"
-              aria-label="Open sidebar"
-            >
+            <button className="hamburger-btn" aria-label="Open sidebar" type="button">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <line x1="3" y1="6" x2="21" y2="6" />
                 <line x1="3" y1="12" x2="21" y2="12" />
@@ -587,12 +712,11 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
               </svg>
             </button>
 
-            <h1 className="header-app-title">My Videos</h1>            
+            <h1 className="header-app-title">My Videos</h1>
           </div>
 
           {/* Partner Org Logo & User profile */}
           <div className="header-user-section">
-            {/* Language Selector Radio Group */}
             <div
               role="radiogroup"
               aria-label="Select video language"
@@ -622,6 +746,7 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
                 Spanish
               </label>
             </div>
+
             <div className="header-org-badge" title="Early Learning Coalition of Marine County">
               <img
                 src={(elcLogo as any).src || elcLogo}
@@ -647,23 +772,21 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
 
       {/* Video Table */}
       <div className="row g-4">
-      <div className="col-12 col-xl-6">
-        <aside className="playlist" aria-label="Video playlist">
-          <div className="panel-heading">
-            <h2>Video Library</h2>
-            <p>Select a video to watch</p>
-          </div>
+        <div className="col-12 col-xl-6">
+          <aside className="playlist" aria-label="Video playlist">
+            <div className="panel-heading">
+              <h2>Video Library</h2>
+              <p>Select a video to watch</p>
+            </div>
 
-          <div className="video-list-wrapper">
-         <div className="video-list" id="videoList">
+            <div className="video-list-wrapper">
+              <div className="video-list" id="videoList">
                 {displayed.map((vid) => {
                   const isActive = String(vid.id) === String(activeVideo?.id);
-                  const hasEN = hasLanguage(vid, 'EN');
-                  const hasSP = hasLanguage(vid, 'SP');
 
                   return (
                     <div
-                      key={vid.id}
+                      key={vid.id}                      
                       role="button"
                       tabIndex={0}
                       className={`video-item${isActive ? ' active' : ''}`}
@@ -676,63 +799,32 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
                         }
                       }}
                     >
-                      {/* Thumbnail box with centered play icon */}
-                    <span
-                    className="thumbnail"
-                    style={
-                      vid.thumbnail
-                        ? {
-                            backgroundImage: `linear-gradient(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.35)), url("${vid.thumbnail}")`,
-                            backgroundSize: 'cover',
-                            backgroundPosition: 'center',
-                          }
-                        : undefined
-                    }
-                  >
-                    <span className="play-icon" />
-                  </span>
+                      <span
+                        className="thumbnail"
+                        style={
+                          vid.thumbnail
+                            ? {
+                                backgroundImage: `linear-gradient(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.35)), url("${vid.thumbnail}")`,
+                                backgroundSize: 'cover',
+                                backgroundPosition: 'center',
+                              }
+                            : undefined
+                        }
+                      >
+                        <span className="play-icon" />
+                      </span>
 
-                        {/* {vid.thumbnail ? (
-                      <img className='thumbnail'
-                        src={vid.thumbnail}
-                        alt={vid.title}
-                        style={{ width: '50%', height: '50%', objectFit: 'cover', display: 'block' }}
-                      />
-                    ) : (
-                      <div
-                        style={{
-                          width: '20%',
-                          height: '20%',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >  <svg
-                          width="14"
-                          height="14"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="#9ca3af"
-                          strokeWidth="1.5"
-                        >
-                          <polygon points="5 3 19 12 5 21 5 3" />
-                        </svg>
-                      </div>
-                    )} */}
-
-                      {/* Title & Category */}
                       <span className="video-info">
                         <strong>{vid.title}</strong>
                         <small>{vid.category}</small>
                       </span>
 
-                      {/* Stars & Language Checkboxes */}
                       <span className="video-meta">
                         <StarRating
                           value={ratings[String(vid.id)] ?? vid.rating ?? 0}
                           onChange={(val) => handleRateVideo(vid.id, val)}
                         />
-                       <span
+                        <span
                           role="button"
                           tabIndex={0}
                           className={`language-check${
@@ -756,7 +848,6 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
                           ☑
                         </span>
 
-                        {/* SP */}
                         <span
                           role="button"
                           tabIndex={0}
@@ -780,10 +871,8 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
                         >
                           ☑
                         </span>
-                     
                       </span>
 
-                      {/* Description */}
                       <span className="video-description">
                         {vid.description}
                       </span>
@@ -791,78 +880,93 @@ export default function ConsumerVideosPage({ params }: ConsumerPageProps) {
                   );
                 })}
               </div>
-            </div>         
-        </aside>
-      </div>
+            </div>
+          </aside>
+        </div>
 
-      <div className="col-12 col-xl-6">
-        <section className="player-panel" aria-label="Selected video">
-          <div className="player-header">
-            <div>
-              <h1 id="currentTitle">{currentVideo?.title || 'Select a video'}</h1>
-              <p id="currentCategory">{currentVideo?.category || 'General'}</p>
+        <div className="col-12 col-xl-6">
+          <section className="player-panel" aria-label="Selected video">
+            <div className="player-header">
+              <div>
+                <h1 id="currentTitle">{currentVideo?.title || 'Select a video'}</h1>
+                <p id="currentCategory">{currentVideo?.category || 'General'}</p>
+              </div>
+
+              <span className="now-playing">NOW PLAYING</span>
             </div>
 
-            <span className="now-playing">NOW PLAYING</span>
+            <div className="video-wrap">
+            {!currentVideo?.embedUrl ? (
+              <div style={{ padding: 48, textAlign: 'center', color: '#9ca3af' }}>
+                No playable stream URL available for this video.
+              </div>
+            ) : currentVideo.isVimeo ? (
+              <iframe
+                ref={vimeoIframeRef}
+                key={currentVideo.embedUrl}
+                src={currentVideo.embedUrl}
+                title={currentVideo.title || 'Selected Video'}
+                referrerPolicy="strict-origin-when-cross-origin"
+                style={{ width: '100%', aspectRatio: '16 / 9', border: 0, display: 'block' }}
+                allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+                allowFullScreen
+              />
+            ) : currentVideo.isDirectVideo ? (
+              <video
+                ref={videoRef}
+                id="mainVideo"
+                key={currentVideo.embedUrl}
+                controls
+                playsInline
+                preload="metadata"
+                poster={currentVideo.thumbnail}
+               // onPlay={(e) => sendWatchLog('play', e.currentTarget.currentTime, currentVideo)}
+               onLoadedMetadata={(e) => {
+                const el = e.currentTarget;
+                const targetSec = resumeFromSecRef.current;
+                const sessionKey = `${currentVideo.id}-${currentVideo.resolvedLang || selectedLanguage}`;
+                if (targetSec > 2 && hasAppliedResumeRef.current !== sessionKey && el.duration > targetSec) {
+                  hasAppliedResumeRef.current = sessionKey;
+                  el.currentTime = targetSec;
+                }
+              }}
+               onPlay={(e) => {
+                  const el = e.currentTarget;
+                  const sessionKey = `${currentVideo.id}-${currentVideo.resolvedLang || selectedLanguage}`;
+                  if (resumeFromSec > 2 && hasAppliedResumeRef.current !== sessionKey) {
+                    hasAppliedResumeRef.current = sessionKey;
+                    el.currentTime = resumeFromSec;
+                  }
+                  sendWatchLog('play', el.currentTime, currentVideo);
+                }}
+                onPause={(e) => sendWatchLog('pause', e.currentTarget.currentTime, currentVideo)}
+                onEnded={(e) => sendWatchLog('ended', e.currentTarget.currentTime, currentVideo)}
+              >
+                <source src={currentVideo.embedUrl} type="video/mp4" />
+                Your browser does not support HTML video.
+              </video>
+            ) : (
+              <iframe
+                ref={vimeoIframeRef}
+                key={currentVideo.embedUrl}
+                src={currentVideo.embedUrl}
+                title={currentVideo.title || 'Selected Video'}
+                referrerPolicy="strict-origin-when-cross-origin"
+                style={{ width: '100%', aspectRatio: '16 / 9', border: 0, display: 'block' }}
+                allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+              />
+            )}
           </div>
 
-          {/* <div className="video-wrap">           
-            <video
-              ref={videoRef}
-              id="mainVideo"
-              controls
-              playsInline
-              preload="metadata"
-            >
-              <source src={currentVideo?.videoUrl} type="video/mp4" />
-              Your browser does not support HTML video.
-            </video>
-          </div> */}
-
-          {/* <div className="video-wrap">
-              {!currentVideo?.embedSrc ? (
-                <div style={{ padding: 48, textAlign: 'center', color: '#9ca3af' }}>
-                  No playable stream URL available for this video.
-                </div>
-              ) : currentVideo.isDirectVideo ? (
-                <video
-                  ref={videoRef}
-                  id="mainVideo"
-                  key={currentVideo.embedSrc}
-                  controls
-                  playsInline
-                  preload="metadata"
-                  poster={currentVideo.thumbnail}
-                >
-                  <source src={currentVideo.embedSrc} type="video/mp4" />
-                  Your browser does not support HTML video.
-                </video>
-              ) : (
-                <iframe
-                  src={currentVideo.embedSrc}
-                  title={currentVideo.title || 'Selected Video'}
-                  allow="autoplay; fullscreen; picture-in-picture"
-                  allowFullScreen
-                />
-              )}
-            </div> */}
-
-             <div className="video-wrap">
-                    <video id="mainVideo" controls playsInline preload="metadata">
-                        <source src="https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4" type="video/mp4"/>
-                        Your browser does not support HTML video.
-                    </video>
-                </div>
-
-          <div className="video-description">
-            <h3>About this video</h3>
-            <p id="currentDescription">
+            <div className="video-description">
+              <h3>About this video</h3>
+              <p id="currentDescription">
                 {currentVideo?.description || 'No description available.'}
               </p>
-          </div>
-        </section>
+            </div>
+          </section>
+        </div>
       </div>
-    </div>
     </div>
   );
 }

@@ -242,5 +242,15 @@ class VideoClickCreate(BaseModel):
     language: Optional[str] = "EN"
     count: Optional[int] = 1  #
 
+
+class WatchLogRequest(BaseModel):
+    customer_id: int
+    project_id: int | None = None
+    video_id: int
+    language: str = "EN"
+    event_type: str  # "play" | "pause"
+    position_seconds: int = 0
+    completed: bool = False    
+
     
                         
