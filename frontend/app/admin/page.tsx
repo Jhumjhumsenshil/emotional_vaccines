@@ -3,6 +3,8 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import AppLayout from '../components/layout/AppLayout';
+import Modal from '../components/ui/Modal';
+import { Input, Select, Button } from '../components/ui/FormComponents';
 import api from "@/utils/api";
 import ProtectedRoute from "../components/ProtectedRoute";
 
@@ -38,10 +40,79 @@ export default function SuperAdminDashboard() {
   const [selectedRoles, setSelectedRoles] = useState<{ [userId: number]: string }>({});
   const [actionLoading, setActionLoading] = useState<{ [userId: number]: boolean }>({});
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [creatingUser, setCreatingUser] = useState(false);
+  const [addForm, setAddForm] = useState({
+    name: '',
+    email: '',
+    password: '',
+    role_name: '',
+    is_active: true,
+  });
+  const [addErrors, setAddErrors] = useState<{ name?: string; email?: string; password?: string }>({});
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3500);
+  };
+
+  const openAddModal = () => {
+    setAddForm({
+      name: '',
+      email: '',
+      password: '',
+      role_name: roles[0]?.name || '',
+      is_active: true,
+    });
+    setAddErrors({});
+    setShowAddModal(true);
+  };
+
+  const handleCreateUser = async () => {
+    const errors: { name?: string; email?: string; password?: string } = {};
+    if (!addForm.name.trim()) errors.name = 'Full name is required.';
+    if (!addForm.email.trim()) {
+      errors.email = 'Email is required.';
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addForm.email.trim())) {
+      errors.email = 'Enter a valid email address.';
+    }
+    if (!addForm.password || addForm.password.length < 6) {
+      errors.password = 'Password must be at least 6 characters.';
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setAddErrors(errors);
+      return;
+    }
+
+    setCreatingUser(true);
+    try {
+      const payload = {
+        name: addForm.name.trim(),
+        email: addForm.email.trim(),
+        password: addForm.password,
+        role_name: addForm.role_name || undefined,
+        is_active: addForm.is_active,
+      };
+      const res = await api.post(`${API_BASE_URL}/admin/users`, payload);
+      const created: UserItem | undefined = res.data?.user;
+      if (created) {
+        setUsers((prev) => [created, ...prev]);
+        setSelectedRoles((prev) => ({
+          ...prev,
+          [created.id]: created.role || 'Content Manager',
+        }));
+      } else {
+        await fetchData();
+      }
+      setShowAddModal(false);
+      showToast(res.data?.message || 'User created successfully!', 'success');
+    } catch (err: unknown) {
+      const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string };
+      showToast(axiosErr.response?.data?.detail || axiosErr.message || 'Failed to create user.', 'error');
+    } finally {
+      setCreatingUser(false);
+    }
   };
 
    const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000/api';
@@ -216,17 +287,31 @@ export default function SuperAdminDashboard() {
               Review pending registrations, assign roles (Administrator, Content Manager, Report Viewer), and control account status.
             </p>
           </div>
-          <button
-            onClick={fetchData}
-            className="btn-sm"
-            style={{
-              background: 'var(--card-bg)',
-              border: '1px solid var(--border-color)',
-              color: 'var(--text-main)',
-            }}
-          >
-            &#x21bb; Refresh Data
-          </button>
+          <div style={{ display: 'flex', gap: '0.625rem', alignItems: 'center' }}>
+            <button
+              onClick={openAddModal}
+              className="btn-sm"
+              style={{
+                background: 'var(--primary, #4f46e5)',
+                border: '1px solid var(--primary, #4f46e5)',
+                color: '#ffffff',
+                fontWeight: 600,
+              }}
+            >
+              + Add User
+            </button>
+            <button
+              onClick={fetchData}
+              className="btn-sm"
+              style={{
+                background: 'var(--card-bg)',
+                border: '1px solid var(--border-color)',
+                color: 'var(--text-main)',
+              }}
+            >
+              &#x21bb; Refresh Data
+            </button>
+          </div>
         </div>
 
         {/* 4 Summary Stat Cards */}
@@ -485,6 +570,94 @@ export default function SuperAdminDashboard() {
           )}
         </div>
       </div>
+
+      {/* Add User Modal */}
+      <Modal
+        isOpen={showAddModal}
+        onClose={() => !creatingUser && setShowAddModal(false)}
+        title="Add New User"
+        maxWidth="max-w-md"
+      >
+        <div>
+          <Input
+            id="add-user-name"
+            label="Full Name *"
+            placeholder="e.g. Jane Doe"
+            value={addForm.name}
+            onChange={(e) => {
+              setAddForm((prev) => ({ ...prev, name: e.target.value }));
+              if (addErrors.name) setAddErrors((prev) => ({ ...prev, name: undefined }));
+            }}
+            error={addErrors.name}
+          />
+          <Input
+            id="add-user-email"
+            label="Email Address *"
+            type="email"
+            placeholder="e.g. jane@example.com"
+            value={addForm.email}
+            onChange={(e) => {
+              setAddForm((prev) => ({ ...prev, email: e.target.value }));
+              if (addErrors.email) setAddErrors((prev) => ({ ...prev, email: undefined }));
+            }}
+            error={addErrors.email}
+          />
+          <Input
+            id="add-user-password"
+            label="Password *"
+            type="password"
+            placeholder="Minimum 6 characters"
+            value={addForm.password}
+            onChange={(e) => {
+              setAddForm((prev) => ({ ...prev, password: e.target.value }));
+              if (addErrors.password) setAddErrors((prev) => ({ ...prev, password: undefined }));
+            }}
+            error={addErrors.password}
+          />
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+            <Select
+              id="add-user-role"
+              label="Role"
+              value={addForm.role_name}
+              onChange={(e) => setAddForm((prev) => ({ ...prev, role_name: e.target.value }))}
+            >
+              <option value="">No role assigned</option>
+              {roles.map((r) => (
+                <option key={r.id} value={r.name}>
+                  {r.name}
+                </option>
+              ))}
+            </Select>
+            <Select
+              id="add-user-status"
+              label="Account Status"
+              value={addForm.is_active ? 'active' : 'inactive'}
+              onChange={(e) => setAddForm((prev) => ({ ...prev, is_active: e.target.value === 'active' }))}
+            >
+              <option value="active">Active</option>
+              <option value="inactive">Deactivated</option>
+            </Select>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.25rem' }}>
+            <Button
+              variant="secondary"
+              type="button"
+              onClick={() => setShowAddModal(false)}
+              disabled={creatingUser}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              type="button"
+              onClick={handleCreateUser}
+              disabled={creatingUser}
+            >
+              {creatingUser ? 'Creating...' : 'Create User'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Floating Toast Notification */}
       {toast && (

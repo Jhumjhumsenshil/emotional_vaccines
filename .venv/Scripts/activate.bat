@@ -8,7 +8,7 @@ if defined _OLD_CODEPAGE (
     "%SystemRoot%\System32\chcp.com" 65001 > nul
 )
 
-set VIRTUAL_ENV=E:\python-app\emotional_vaccines\.venv
+set VIRTUAL_ENV=C:\Users\tanyashaw\Desktop\Emotional_Vaccines\emotional_vaccines\.venv
 
 if not defined PROMPT set PROMPT=$P$G
 

@@ -1,4 +1,5 @@
 import os
+import secrets
 from typing import Optional
 from fastapi import FastAPI, Depends, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -93,6 +94,15 @@ class StatusUpdateSchema(BaseModel):
     status: Optional[str] = None
 
 
+class AdminUserCreateSchema(BaseModel):
+    name: str
+    email: EmailStr
+    password: Optional[str] = None
+    username: Optional[str] = None
+    role_name: Optional[str] = None
+    is_active: bool = True
+
+
 # ----------------------------------------------------
 # Auth Endpoints
 # ----------------------------------------------------
@@ -119,7 +129,8 @@ def register_user(user_data: RegisterSchema, db: Session = Depends(get_db)):
             )
 
     # 2. Hash password using scrypt
-    hashed_pwd = generate_password_hash(user_data.password, method="scrypt")
+    raw_password = user_data.password if user_data.password else secrets.token_urlsafe(16)
+    hashed_pwd = generate_password_hash(raw_password, method="scrypt")
 
     # 3. Create new user instance with status "pending", is_active True, NO role assigned
     new_user = User(
@@ -419,6 +430,84 @@ def get_all_users(db: Session = Depends(get_db), dependencies=[Depends(verify_ac
             "created_at": u.created_at.isoformat() if u.created_at else None
         })
     return user_list
+
+
+@app.post("/api/admin/users", status_code=status.HTTP_201_CREATED, dependencies=[Depends(verify_access_token)])
+def create_admin_user(user_data: AdminUserCreateSchema, db: Session = Depends(get_db)):
+    clean_name = user_data.name.strip()
+    clean_email = user_data.email.strip().lower()
+    desired_username = (
+        user_data.username.strip()
+        if user_data.username and user_data.username.strip()
+        else clean_email.split("@")[0]
+    )
+
+    if not clean_name:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Name is required.")
+    if user_data.password is not None and len(user_data.password) < 6:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password must be at least 6 characters.")
+
+    existing_user = db.query(User).filter(
+        (User.email == clean_email) | (User.username == desired_username)
+    ).first()
+    if existing_user:
+        if existing_user.email == clean_email:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="An account with this email address already exists."
+            )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This username is already taken. Please choose another."
+        )
+
+    role = None
+    if user_data.role_name and user_data.role_name.strip():
+        role = db.query(Role).filter(Role.name == user_data.role_name.strip()).first()
+        if not role:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Role '{user_data.role_name}' does not exist."
+            )
+
+    raw_password = user_data.password if user_data.password else secrets.token_urlsafe(16)
+    hashed_pwd = generate_password_hash(raw_password, method="scrypt")
+    new_user = User(
+        name=clean_name,
+        username=desired_username,
+        email=clean_email,
+        password_hash=hashed_pwd,
+        status="approved",
+        is_active=user_data.is_active,
+    )
+    if role:
+        new_user.roles = [role]
+
+    try:
+        db.add(new_user)
+        db.commit()
+        db.refresh(new_user)
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Database error: {str(e)}"
+        )
+
+    return {
+        "message": f"User '{new_user.name}' created successfully.",
+        "user": {
+            "id": new_user.id,
+            "name": new_user.name,
+            "username": new_user.username,
+            "email": new_user.email,
+            "status": new_user.status,
+            "is_active": new_user.is_active,
+            "role": role.name if role else None,
+            "role_id": role.id if role else None,
+            "created_at": new_user.created_at.isoformat() if new_user.created_at else None,
+        },
+    }
 
 
 
