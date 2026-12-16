@@ -11,6 +11,9 @@ import {
   getCustomerMetaMap,
 } from '../../../services/organizationService';
 
+import api from "@/utils/api";
+import ProtectedRoute from "../../components/ProtectedRoute";
+
 // ─── NOTE ─────────────────────────────────────────────────────────────────────
 // Organization data is currently served from the frontend mock-data service
 // (localStorage + INITIAL_ORGANIZATIONS seed). No backend /api/organizations
@@ -20,7 +23,7 @@ import {
 // ──────────────────────────────────────────────────────────────────────────────
 
 type SortField = 'id' | 'name' | 'slug' | 'customerCount' | 'projectCount' | 'created_at' | 'is_active';
-type SortDir  = 'asc' | 'desc';
+type SortDir = 'asc' | 'desc';
 type StatusFilter = 'all' | 'active' | 'inactive';
 
 interface OrgWithCounts extends Organization {
@@ -32,8 +35,10 @@ interface OrgWithCounts extends Organization {
 
 interface OrgFormData {
   name: string;
+  description: string;
   slug: string;
   logo_url: string;
+  logo_file?: File | null;
   is_active: boolean;
 }
 
@@ -264,7 +269,7 @@ function OrgLogoUpload({
   onChange,
 }: {
   value: string;
-  onChange: (dataUrl: string) => void;
+  onChange: (previewUrl: string, file: File | null) => void;
 }) {
   const [dragging, setDragging] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
@@ -272,12 +277,8 @@ function OrgLogoUpload({
 
   function processFile(file: File) {
     if (!file.type.startsWith('image/')) return;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const result = e.target?.result;
-      if (typeof result === 'string') onChange(result);
-    };
-    reader.readAsDataURL(file);
+    const previewUrl = URL.createObjectURL(file);
+    onChange(previewUrl, file); // 👈 Passes preview and raw file up
   }
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -334,10 +335,10 @@ function OrgLogoUpload({
           {hasLogo
             ? <img src={value} alt="Logo thumbnail" style={{ width: 56, height: 56, objectFit: 'cover' }} />
             : <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="1.5">
-                <rect x="3" y="3" width="18" height="18" rx="3" />
-                <circle cx="8.5" cy="8.5" r="1.5" />
-                <path d="M21 15l-5-5L5 21" />
-              </svg>
+              <rect x="3" y="3" width="18" height="18" rx="3" />
+              <circle cx="8.5" cy="8.5" r="1.5" />
+              <path d="M21 15l-5-5L5 21" />
+            </svg>
           }
         </div>
 
@@ -436,7 +437,7 @@ function OrgFormPanel({
   errors: OrgFormErrors;
   isEdit: boolean;
   saving: boolean;
-  onChange: (field: keyof OrgFormData, value: string | boolean) => void;
+  onChange: (field: keyof OrgFormData, value: string | boolean | File | null) => void;
   onSubmit: () => void;
   onCancel: () => void;
 }) {
@@ -453,35 +454,77 @@ function OrgFormPanel({
             error={errors.name}
           />
         </div>
+        <div style={{ gridColumn: '1 / -1' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+            <label htmlFor="org-form-description" style={{ display: 'block', fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-main, #334155)' }}>
+              Description
+            </label>
+            <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-muted, #94a3b8)' }}>
+              {form.description.length} / 250
+            </span>
+          </div>
 
-        <Input
-          id="org-form-slug"
-          label="Slug *"
-          placeholder="e.g. acme-health"
-          value={form.slug}
-          onChange={(e) => onChange('slug', e.target.value)}
-          error={errors.slug}
-        />
+          <textarea
+            id="org-form-description"
+            name="description"
+            rows={3}
+            maxLength={250}
+            placeholder="Provide a brief summary of the organization's mission or operations..."
+            style={{
+              width: '100%',
+              padding: '0.625rem 0.875rem',
+              backgroundColor: '#ffffff',
+              border: '1px solid var(--border-color, #e2e8f0)',
+              borderRadius: '0.5rem',
+              fontSize: '0.875rem',
+              color: 'var(--text-main, #1e293b)',
+              resize: 'vertical',
+              minHeight: '80px',
+              maxHeight: '200px',
+              outline: 'none',
+              fontFamily: 'inherit',
+              boxSizing: 'border-box'
+            }}
+            value={form.description}
+            onChange={(e) => onChange('description', e.target.value)}
+          />
+
+
+          <Input
+            id="org-form-slug"
+            label="Slug *"
+            placeholder="e.g. acme-health"
+            value={form.slug}
+            onChange={(e) => onChange('slug', e.target.value)}
+            error={errors.slug}
+          />
+        </div>
+
+
+
 
       </div>
 
       {/* Logo upload with inline preview */}
       <OrgLogoUpload
         value={form.logo_url}
-        onChange={(dataUrl) => onChange('logo_url', dataUrl)}
+        onChange={(previewUrl, file) => {
+          onChange('logo_url', previewUrl);
+          onChange('logo_file', file);
+        }}
       />
 
       <div style={{ marginBottom: '1rem' }}>
-        <Select
-          id="org-form-status"
-          label="Status *"
-          value={form.is_active ? 'active' : 'inactive'}
-          onChange={(e) => onChange('is_active', e.target.value === 'active')}
-        >
-          <option value="active">Active</option>
-          <option value="inactive">Inactive</option>
-        </Select>
-      </div>
+    <Select
+      id="org-form-status"
+      label="Status *"
+      value={form.is_active ? 'active' : 'inactive'}
+      onChange={(e) => onChange('is_active', e.target.value === 'active')}
+    >
+      <option value="active">Active</option>
+      <option value="inactive">Inactive</option>
+    </Select>
+      </div >
 
       <p style={{ fontSize: '0.775rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
         ℹ️ Changes are saved to frontend mock storage until the <code>/api/organizations</code> backend endpoint is integrated.
@@ -495,32 +538,32 @@ function OrgFormPanel({
           {saving ? 'Saving…' : isEdit ? 'Save Changes' : 'Add Organization'}
         </Button>
       </div>
-    </div>
+    </div >
   );
 }
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function OrganizationPage() {
-  const [orgs, setOrgs]               = useState<OrgWithCounts[]>([]);
-  const [loading, setLoading]         = useState(true);
+  const [orgs, setOrgs] = useState<OrgWithCounts[]>([]);
+  const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [sortField, setSortField]     = useState<SortField>('created_at');
-  const [sortDir, setSortDir]         = useState<SortDir>('desc');
+  const [sortField, setSortField] = useState<SortField>('created_at');
+  const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [currentPage, setCurrentPage] = useState(1);
 
   // Modals
-  const [viewOrg, setViewOrg]   = useState<OrgWithCounts | null>(null);
-  const [editOrg, setEditOrg]   = useState<OrgWithCounts | null>(null);
+  const [viewOrg, setViewOrg] = useState<OrgWithCounts | null>(null);
+  const [editOrg, setEditOrg] = useState<OrgWithCounts | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [toggleOrg, setToggleOrg] = useState<OrgWithCounts | null>(null);
 
   // Form
-  const emptyForm: OrgFormData = { name: '', slug: '', logo_url: '', is_active: true };
-  const [form, setForm]         = useState<OrgFormData>(emptyForm);
+  const emptyForm: OrgFormData = { name: '', description: '', slug: '', logo_url: '', logo_file: null, is_active: true };
+  const [form, setForm] = useState<OrgFormData>(emptyForm);
   const [formErrors, setFormErrors] = useState<OrgFormErrors>({});
-  const [saving, setSaving]     = useState(false);
+  const [saving, setSaving] = useState(false);
 
   // Toast
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -530,35 +573,51 @@ export default function OrganizationPage() {
   }, []);
 
   // ── Load data ──
-  const loadOrgs = useCallback(() => {
+  // ── Load data ──
+  const loadOrgs = useCallback(async () => {
     setLoading(true);
-    const raw = getOrganizations();
-    const metaMap = getCustomerMetaMap();
+    try {
+      // 1. Fetch real organization data from your FastAPI backend
+      const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000/api';
+      const response = await api.get(`${API_BASE_URL}/organizations`);
 
-    // Count customers per org by scanning metadata
-    const customerCounts: Record<number, number> = {};
-    Object.values(metaMap).forEach((meta) => {
-      if (meta.organizationId) {
-        customerCounts[meta.organizationId] = (customerCounts[meta.organizationId] || 0) + 1;
-      }
-    });
+      // if (!response.ok) {
+      //   throw new Error(`Failed to fetch organizations (Status: ${response.status})`);
+      // }
 
-    // projectCount: read from the Organization record (seeded as mock data).
-    // No backend /api/projects or /api/organizations endpoint returns project counts yet.
-    // When the API is available, replace `o.projectCount ?? 0` with the fetched value.
-    setOrgs(raw.map((o) => ({
-      ...o,
-      customerCount: customerCounts[o.id] ?? 0,
-      projectCount: o.projectCount ?? 0,
-    })));
-    setLoading(false);
-  }, []);
+      const raw: Organization[] = response.data;
+
+      // 2. Map customer metadata (if still using customer metadata service)
+      const metaMap = getCustomerMetaMap();
+      const customerCounts: Record<number, number> = {};
+
+      Object.values(metaMap).forEach((meta) => {
+        if (meta.organizationId) {
+          customerCounts[meta.organizationId] = (customerCounts[meta.organizationId] || 0) + 1;
+        }
+      });
+
+      // 3. Format state with customer & project counts
+      setOrgs(
+        raw.map((o) => ({
+          ...o,
+          customerCount: customerCounts[o.id] ?? 0,
+          projectCount: o.projectCount ?? 0,
+        }))
+      );
+    } catch (error) {
+      console.error('Error fetching organizations:', error);
+      showToast('Failed to load organizations from server', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [showToast]);
 
   useEffect(() => { loadOrgs(); }, [loadOrgs]);
 
   // ── Stats ──
-  const totalCount    = orgs.length;
-  const activeCount   = orgs.filter((o) => o.is_active).length;
+  const totalCount = orgs.length;
+  const activeCount = orgs.filter((o) => o.is_active).length;
   const inactiveCount = orgs.filter((o) => !o.is_active).length;
   const totalCustomers = orgs.reduce((acc, o) => acc + o.customerCount, 0);
 
@@ -574,24 +633,24 @@ export default function OrganizationPage() {
         statusFilter === 'all'
           ? true
           : statusFilter === 'active'
-          ? o.is_active
-          : !o.is_active;
+            ? o.is_active
+            : !o.is_active;
       return matchSearch && matchStatus;
     });
 
     list = [...list].sort((a, b) => {
       let aV: string | number = '';
       let bV: string | number = '';
-      if (sortField === 'id')            { aV = a.id;            bV = b.id; }
-      else if (sortField === 'name')     { aV = a.name.toLowerCase(); bV = b.name.toLowerCase(); }
-      else if (sortField === 'slug')     { aV = a.slug;          bV = b.slug; }
+      if (sortField === 'id') { aV = a.id; bV = b.id; }
+      else if (sortField === 'name') { aV = a.name.toLowerCase(); bV = b.name.toLowerCase(); }
+      else if (sortField === 'slug') { aV = a.slug; bV = b.slug; }
       else if (sortField === 'customerCount') { aV = a.customerCount; bV = b.customerCount; }
-      else if (sortField === 'projectCount')  { aV = a.projectCount;  bV = b.projectCount; }
+      else if (sortField === 'projectCount') { aV = a.projectCount; bV = b.projectCount; }
       else if (sortField === 'created_at') { aV = a.created_at ?? ''; bV = b.created_at ?? ''; }
-      else if (sortField === 'is_active')  { aV = a.is_active ? 1 : 0; bV = b.is_active ? 1 : 0; }
+      else if (sortField === 'is_active') { aV = a.is_active ? 1 : 0; bV = b.is_active ? 1 : 0; }
 
       if (aV < bV) return sortDir === 'asc' ? -1 : 1;
-      if (aV > bV) return sortDir === 'asc' ? 1  : -1;
+      if (aV > bV) return sortDir === 'asc' ? 1 : -1;
       return 0;
     });
 
@@ -617,12 +676,17 @@ export default function OrganizationPage() {
   };
 
   const openEdit = (o: OrgWithCounts) => {
-    setForm({ name: o.name, slug: o.slug, logo_url: o.logo_url ?? '', is_active: o.is_active });
+    const UPLOAD_DIRECTORY = process.env.UPLOAD_DIRECTORY || 'http://localhost:8000';
+
+    // If o.logo_url exists (e.g., "/static/logos/uuid.png"), prepend backend URL
+    const fullLogoUrl = o.logo_url ? `${UPLOAD_DIRECTORY}${o.logo_url}` : '';
+
+    setForm({ name: o.name, description: o.description ?? '', slug: o.slug, logo_url: fullLogoUrl ?? '', logo_file: null, is_active: o.is_active });
     setFormErrors({});
     setEditOrg(o);
   };
 
-  const updateForm = (field: keyof OrgFormData, value: string | boolean) => {
+  const updateForm = (field: keyof OrgFormData, value: string | boolean | File | null) => {
     setForm((prev) => {
       const next = { ...prev, [field]: value };
       // Auto-generate slug from name when adding
@@ -659,65 +723,124 @@ export default function OrganizationPage() {
   };
 
   // ── Add Organization ──
-  const handleAdd = () => {
+  const handleAdd = async () => {
     if (!validateForm(orgs)) return;
     setSaving(true);
+    // 👇 ADD THIS DEBUG LOG
+    console.log("Submitting Form Data:", {
+      name: form.name,
+      slug: form.slug,
+      logo_file: form.logo_file, // Is this a File object or null?
+    });
+
     try {
-      const existing = getOrganizations();
-      const maxId = existing.reduce((m, o) => Math.max(m, o.id), 0);
-      const newOrg: Organization = {
-        id: maxId + 1,
-        name: form.name.trim(),
-        slug: form.slug.trim(),
-        logo_url: form.logo_url.trim() || undefined,
-        is_active: form.is_active,
-        projectCount: 0,
-        created_at: new Date().toISOString(),
-      };
-      const updated = [...existing, newOrg];
-      saveOrganizations(updated);
-      showToast(`Organization "${newOrg.name}" was added.`);
+      const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000/api';
+
+      // 1. Create a FormData instance to hold text fields and file binary
+      const formData = new FormData();
+      formData.append('name', form.name.trim());
+      formData.append('description', form.description?.trim() || '');
+      formData.append('slug', form.slug.trim());
+      formData.append('is_active', String(form.is_active)); // FormData converts values to strings
+
+      // 👇 Corrected logo handling: append logo URL or text representation properly
+      if (form.logo_file) {
+        formData.append('logo', form.logo_file);
+      }
+
+      // 2. Send POST request to FastAPI backend (NOTE: Do NOT set 'Content-Type' header)
+      const response = await api.post(`${API_BASE_URL}/organizations`, formData);
+
+      const createdOrg = response.data;
+
+      // 3. Success feedback & UI reset
+      showToast(`Organization "${createdOrg.name}" was added successfully.`);
       setShowAddModal(false);
+
+      // 4. Reload list from backend
       loadOrgs();
+    } catch (error: any) {
+      console.error('Error adding organization:', error);
+      showToast(error.message || 'An error occurred while adding organization.', 'error');
     } finally {
       setSaving(false);
     }
   };
 
   // ── Edit Organization ──
-  const handleEdit = () => {
-    if (!editOrg || !validateForm(orgs, editOrg.id)) return;
+  const handleEdit = async () => {
+    if (!editOrg) return;
     setSaving(true);
+
     try {
-      const existing = getOrganizations();
-      const updated = existing.map((o) =>
-        o.id === editOrg.id
-          ? { ...o, name: form.name.trim(), slug: form.slug.trim(), logo_url: form.logo_url.trim() || undefined, is_active: form.is_active }
-          : o
-      );
-      saveOrganizations(updated);
-      showToast(`Organization "${form.name}" was updated.`);
+      const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000/api';
+
+      const formData = new FormData();
+      formData.append('name', form.name.trim());
+      formData.append('description', form.description?.trim() || '');
+      formData.append('slug', form.slug.trim());
+      formData.append('is_active', String(form.is_active));
+
+      // Append new file only if the user uploaded a fresh one during edit
+      if (form.logo_file) {
+        formData.append('logo', form.logo_file);
+      }
+
+      const response = await api.put(`${API_BASE_URL}/organizations/${editOrg.id}`, formData);
+
+      const updatedOrg = response.data;
+      showToast(`Organization "${updatedOrg.name}" was updated successfully.`);
       setEditOrg(null);
       loadOrgs();
+    } catch (error: any) {
+      console.error('Error updating organization:', error);
+      showToast(error.message || 'An error occurred while updating organization.', 'error');
     } finally {
       setSaving(false);
     }
   };
 
   // ── Toggle Status ──
-  const handleToggle = () => {
+  const handleToggle = async () => {
     if (!toggleOrg) return;
     setSaving(true);
+
     try {
-      const existing = getOrganizations();
-      const updated = existing.map((o) =>
-        o.id === toggleOrg.id ? { ...o, is_active: !o.is_active } : o
-      );
-      saveOrganizations(updated);
-      const verb = toggleOrg.is_active ? 'deactivated' : 'activated';
-      showToast(`Organization "${toggleOrg.name}" was ${verb}.`);
+      const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000/api';
+      const newActiveStatus = !toggleOrg.is_active;
+
+      // 1. Send PUT request to update only the is_active status (or full payload)
+      const response = await fetch(`${API_BASE_URL}/organizations/${toggleOrg.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: toggleOrg.name,
+          slug: toggleOrg.slug,
+          description: toggleOrg.description || null,
+          logo_url: toggleOrg.logo_url || null,
+          is_active: newActiveStatus,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.detail || 'Failed to toggle organization status');
+      }
+
+      const updatedOrg = await response.json();
+
+      // 2. Success feedback & UI state reset
+      const verb = updatedOrg.is_active ? 'activated' : 'deactivated';
+      showToast(`Organization "${updatedOrg.name}" was ${verb}.`);
       setToggleOrg(null);
+
+      // 3. Reload list from backend
       loadOrgs();
+    } catch (error: any) {
+      console.error('Error toggling organization status:', error);
+      showToast(error.message || 'An error occurred while changing organization status.', 'error');
     } finally {
       setSaving(false);
     }
@@ -726,414 +849,416 @@ export default function OrganizationPage() {
   // ─── Render ───────────────────────────────────────────────────────────────
 
   return (
-    <AppLayout title="Organization Management">
-      <div className="admin-container" style={{ margin: 0, maxWidth: '100%', padding: 0 }}>
+    <ProtectedRoute>
+      <AppLayout title="Organization Management">
+        <div className="admin-container" style={{ margin: 0, maxWidth: '100%', padding: 0 }}>
 
-        {/* ── Header ── */}
-        <div className="admin-header-row">
-          <div className="admin-title-area">
-            <h1>🏢 Organization Management</h1>
-            <p>
-              Manage organizations, their status, and associated customer accounts.{' '}
-              <span style={{
-                fontSize: '0.75rem', background: '#fffbeb', color: '#b45309',
-                border: '1px solid #fde68a', borderRadius: 6, padding: '0.15rem 0.5rem',
-                fontWeight: 600, marginLeft: 4,
-              }}>
-                Mock Data
-              </span>
-            </p>
-          </div>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button
-              id="refresh-orgs-btn"
-              onClick={loadOrgs}
-              className="btn-sm"
-              style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
-            >
-              ↻ Refresh
-            </button>
-            <button
-              id="add-org-btn"
-              onClick={openAdd}
-              className="btn-sm btn-approve"
-            >
-              + Add Organization
-            </button>
-          </div>
-        </div>
-
-        {/* ── Stats ── */}
-        <div className="stats-grid">
-          <div className="stat-card" id="stat-total-orgs">
-            <div className="stat-info">
-              <div className="stat-label">Total Organizations</div>
-              <div className="stat-value">{loading ? '—' : totalCount}</div>
+          {/* ── Header ── */}
+          <div className="admin-header-row">
+            <div className="admin-title-area">
+              <h1>🏢 Organization Management</h1>
+              <p>
+                Manage organizations, their status, and associated customer accounts.{' '}
+                <span style={{
+                  fontSize: '0.75rem', background: '#fffbeb', color: '#b45309',
+                  border: '1px solid #fde68a', borderRadius: 6, padding: '0.15rem 0.5rem',
+                  fontWeight: 600, marginLeft: 4,
+                }}>
+                  Mock Data
+                </span>
+              </p>
             </div>
-            <div className="stat-icon" style={{ background: '#f5f3ff', color: '#7c3aed', width: 44, height: 44, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.25rem' }}>🏢</div>
-          </div>
-
-          <div className="stat-card" id="stat-active-orgs">
-            <div className="stat-info">
-              <div className="stat-label">Active</div>
-              <div className="stat-value" style={{ color: '#047857' }}>{loading ? '—' : activeCount}</div>
-            </div>
-            <div className="stat-icon icon-emerald">✓</div>
-          </div>
-
-          <div className="stat-card" id="stat-inactive-orgs">
-            <div className="stat-info">
-              <div className="stat-label">Inactive</div>
-              <div className="stat-value" style={{ color: inactiveCount > 0 ? '#b91c1c' : 'var(--text-main)' }}>
-                {loading ? '—' : inactiveCount}
-              </div>
-            </div>
-            <div className="stat-icon icon-rose">⛔</div>
-          </div>
-
-          <div className="stat-card" id="stat-org-customers">
-            <div className="stat-info">
-              <div className="stat-label">Total Org Customers</div>
-              <div className="stat-value" style={{ color: '#2563eb' }}>{loading ? '—' : totalCustomers}</div>
-            </div>
-            <div className="stat-icon icon-blue">👥</div>
-          </div>
-        </div>
-
-        {/* ── Filter & Search ── */}
-        <div className="filter-bar" style={{ flexWrap: 'wrap', gap: '0.75rem' }}>
-          <div className="search-box" style={{ minWidth: 220, flex: 1 }}>
-            <svg className="search-icon-svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
-              stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="11" cy="11" r="8" />
-              <line x1="21" y1="21" x2="16.65" y2="16.65" />
-            </svg>
-            <input
-              id="org-search"
-              type="text"
-              className="search-input"
-              placeholder="Search by name, slug, or ID…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-          </div>
-
-          <div className="tab-pills">
-            {([
-              { key: 'all',      label: `All (${totalCount})` },
-              { key: 'active',   label: `Active (${activeCount})` },
-              { key: 'inactive', label: `Inactive (${inactiveCount})` },
-            ] as { key: StatusFilter; label: string }[]).map(({ key, label }) => (
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <button
-                key={key}
-                id={`filter-org-${key}`}
-                className={`tab-pill ${statusFilter === key ? 'active' : ''}`}
-                onClick={() => setStatusFilter(key)}
+                id="refresh-orgs-btn"
+                onClick={loadOrgs}
+                className="btn-sm"
+                style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
               >
-                {label}
+                ↻ Refresh
               </button>
-            ))}
+              <button
+                id="add-org-btn"
+                onClick={openAdd}
+                className="btn-sm btn-approve"
+              >
+                + Add Organization
+              </button>
+            </div>
           </div>
-        </div>
 
-        {/* ── Table ── */}
-        <div className="table-card">
-          {loading ? (
-            <div style={{ padding: '3.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-              <div style={{ fontSize: '1.5rem', marginBottom: '0.75rem' }}>⏳</div>
-              Loading organizations…
-            </div>
-          ) : filtered.length === 0 ? (
-            <div style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-              <div style={{ fontSize: '2.5rem', marginBottom: '0.75rem' }}>🔍</div>
-              <div style={{ fontWeight: 600, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
-                No organizations found
+          {/* ── Stats ── */}
+          <div className="stats-grid">
+            <div className="stat-card" id="stat-total-orgs">
+              <div className="stat-info">
+                <div className="stat-label">Total Organizations</div>
+                <div className="stat-value">{loading ? '—' : totalCount}</div>
               </div>
-              <div style={{ fontSize: '0.875rem' }}>
-                {searchQuery || statusFilter !== 'all'
-                  ? 'Try adjusting your search or filters.'
-                  : 'No organizations yet. Click "+ Add Organization" to get started.'}
-              </div>
+              <div className="stat-icon" style={{ background: '#f5f3ff', color: '#7c3aed', width: 44, height: 44, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.25rem' }}>🏢</div>
             </div>
-          ) : (
-            <>
-              <div className="table-responsive">
-                <table className="admin-table" id="org-table">
-                  <thead>
-                    <tr>
-                      {([
-                        { key: 'id',            label: 'ID' },
-                        { key: 'name',          label: 'Organization' },
-                        { key: 'slug',          label: 'Slug' },
-                        { key: 'projectCount',  label: 'Projects ⚑' },
-                        { key: 'customerCount', label: 'Customers' },
-                        { key: 'created_at',    label: 'Created' },
-                        { key: 'is_active',     label: 'Status' },
-                      ] as { key: SortField; label: string }[]).map(({ key, label }) => (
-                        <th
-                          key={key}
-                          id={`col-org-${key}`}
-                          style={{ cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}
-                          onClick={() => handleSort(key)}
-                          title={key === 'projectCount' ? 'Project counts are mock data — no backend API endpoint exists yet' : undefined}
-                        >
-                          <span style={{ display: 'inline-flex', alignItems: 'center' }}>
-                            {label}
-                            <SortIcon field={key} sortField={sortField} sortDir={sortDir} />
-                          </span>
-                        </th>
-                      ))}
-                      <th style={{ textAlign: 'right' }}>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {paged.map((o) => (
-                      <tr key={o.id} id={`org-row-${o.id}`}>
-                        {/* ID */}
-                        <td style={{ color: 'var(--text-muted)', fontSize: '0.8rem', fontFamily: 'monospace' }}>
-                          #{o.id}
-                        </td>
 
-                        {/* Organization Name */}
-                        <td>
-                          <div className="user-cell">
-                            <OrgTableAvatar name={o.name} logoUrl={o.logo_url} />
-                            <div>
-                              <div className="user-info-name">{o.name}</div>
+            <div className="stat-card" id="stat-active-orgs">
+              <div className="stat-info">
+                <div className="stat-label">Active</div>
+                <div className="stat-value" style={{ color: '#047857' }}>{loading ? '—' : activeCount}</div>
+              </div>
+              <div className="stat-icon icon-emerald">✓</div>
+            </div>
+
+            <div className="stat-card" id="stat-inactive-orgs">
+              <div className="stat-info">
+                <div className="stat-label">Inactive</div>
+                <div className="stat-value" style={{ color: inactiveCount > 0 ? '#b91c1c' : 'var(--text-main)' }}>
+                  {loading ? '—' : inactiveCount}
+                </div>
+              </div>
+              <div className="stat-icon icon-rose">⛔</div>
+            </div>
+
+            <div className="stat-card" id="stat-org-customers">
+              <div className="stat-info">
+                <div className="stat-label">Total Org Customers</div>
+                <div className="stat-value" style={{ color: '#2563eb' }}>{loading ? '—' : totalCustomers}</div>
+              </div>
+              <div className="stat-icon icon-blue">👥</div>
+            </div>
+          </div>
+
+          {/* ── Filter & Search ── */}
+          <div className="filter-bar" style={{ flexWrap: 'wrap', gap: '0.75rem' }}>
+            <div className="search-box" style={{ minWidth: 220, flex: 1 }}>
+              <svg className="search-icon-svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <input
+                id="org-search"
+                type="text"
+                className="search-input"
+                placeholder="Search by name, slug, or ID…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+
+            <div className="tab-pills">
+              {([
+                { key: 'all', label: `All (${totalCount})` },
+                { key: 'active', label: `Active (${activeCount})` },
+                { key: 'inactive', label: `Inactive (${inactiveCount})` },
+              ] as { key: StatusFilter; label: string }[]).map(({ key, label }) => (
+                <button
+                  key={key}
+                  id={`filter-org-${key}`}
+                  className={`tab-pill ${statusFilter === key ? 'active' : ''}`}
+                  onClick={() => setStatusFilter(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* ── Table ── */}
+          <div className="table-card">
+            {loading ? (
+              <div style={{ padding: '3.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                <div style={{ fontSize: '1.5rem', marginBottom: '0.75rem' }}>⏳</div>
+                Loading organizations…
+              </div>
+            ) : filtered.length === 0 ? (
+              <div style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                <div style={{ fontSize: '2.5rem', marginBottom: '0.75rem' }}>🔍</div>
+                <div style={{ fontWeight: 600, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
+                  No organizations found
+                </div>
+                <div style={{ fontSize: '0.875rem' }}>
+                  {searchQuery || statusFilter !== 'all'
+                    ? 'Try adjusting your search or filters.'
+                    : 'No organizations yet. Click "+ Add Organization" to get started.'}
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="table-responsive">
+                  <table className="admin-table" id="org-table">
+                    <thead>
+                      <tr>
+                        {([
+                          { key: 'id', label: 'ID' },
+                          { key: 'name', label: 'Organization' },
+                          { key: 'slug', label: 'Slug' },
+                          { key: 'projectCount', label: 'Projects ⚑' },
+                          { key: 'customerCount', label: 'Customers' },
+                          { key: 'created_at', label: 'Created' },
+                          { key: 'is_active', label: 'Status' },
+                        ] as { key: SortField; label: string }[]).map(({ key, label }) => (
+                          <th
+                            key={key}
+                            id={`col-org-${key}`}
+                            style={{ cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}
+                            onClick={() => handleSort(key)}
+                            title={key === 'projectCount' ? 'Project counts are mock data — no backend API endpoint exists yet' : undefined}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+                              {label}
+                              <SortIcon field={key} sortField={sortField} sortDir={sortDir} />
+                            </span>
+                          </th>
+                        ))}
+                        <th style={{ textAlign: 'right' }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {paged.map((o) => (
+                        <tr key={o.id} id={`org-row-${o.id}`}>
+                          {/* ID */}
+                          <td style={{ color: 'var(--text-muted)', fontSize: '0.8rem', fontFamily: 'monospace' }}>
+                            #{o.id}
+                          </td>
+
+                          {/* Organization Name */}
+                          <td>
+                            <div className="user-cell">
+                              <OrgTableAvatar name={o.name} logoUrl={o.logo_url} />
+                              <div>
+                                <div className="user-info-name">{o.name}</div>
+                              </div>
                             </div>
-                          </div>
-                        </td>
+                          </td>
 
-                        {/* Slug */}
-                        <td style={{ fontSize: '0.8rem', fontFamily: 'monospace', color: 'var(--text-muted)' }}>
-                          {o.slug}
-                        </td>
+                          {/* Slug */}
+                          <td style={{ fontSize: '0.8rem', fontFamily: 'monospace', color: 'var(--text-muted)' }}>
+                            {o.slug}
+                          </td>
 
-                        {/* Projects Count (mock data — no API) */}
-                        <td id={`org-projects-${o.id}`}>
-                          <span
-                            title="Project count is mock data — no backend /api/projects endpoint exists yet"
-                            style={{
+                          {/* Projects Count (mock data — no API) */}
+                          <td id={`org-projects-${o.id}`}>
+                            <span
+                              title="Project count is mock data — no backend /api/projects endpoint exists yet"
+                              style={{
+                                display: 'inline-flex', alignItems: 'center', gap: '0.3rem',
+                                background: '#f5f3ff', color: '#7c3aed', border: '1px solid #ddd6fe',
+                                borderRadius: 9999, padding: '0.15rem 0.6rem',
+                                fontSize: '0.8rem', fontWeight: 700,
+                              }}>
+                              📁 {o.projectCount}
+                            </span>
+                          </td>
+
+                          {/* Customer Count */}
+                          <td id={`org-customers-${o.id}`}>
+                            <span style={{
                               display: 'inline-flex', alignItems: 'center', gap: '0.3rem',
-                              background: '#f5f3ff', color: '#7c3aed', border: '1px solid #ddd6fe',
+                              background: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe',
                               borderRadius: 9999, padding: '0.15rem 0.6rem',
                               fontSize: '0.8rem', fontWeight: 700,
                             }}>
-                            📁 {o.projectCount}
-                          </span>
-                        </td>
+                              👥 {o.customerCount}
+                            </span>
+                          </td>
 
-                        {/* Customer Count */}
-                        <td id={`org-customers-${o.id}`}>
-                          <span style={{
-                            display: 'inline-flex', alignItems: 'center', gap: '0.3rem',
-                            background: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe',
-                            borderRadius: 9999, padding: '0.15rem 0.6rem',
-                            fontSize: '0.8rem', fontWeight: 700,
-                          }}>
-                            👥 {o.customerCount}
-                          </span>
-                        </td>
+                          {/* Created */}
+                          <td style={{ fontSize: '0.825rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                            {formatDate(o.created_at)}
+                          </td>
 
-                        {/* Created */}
-                        <td style={{ fontSize: '0.825rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                          {formatDate(o.created_at)}
-                        </td>
+                          {/* Status */}
+                          <td id={`org-status-${o.id}`}>
+                            <StatusBadge active={o.is_active} />
+                          </td>
 
-                        {/* Status */}
-                        <td id={`org-status-${o.id}`}>
-                          <StatusBadge active={o.is_active} />
-                        </td>
+                          {/* Actions */}
+                          <td>
+                            <div className="table-actions" style={{ justifyContent: 'flex-end' }}>
+                              <button
+                                id={`view-org-btn-${o.id}`}
+                                className="btn-sm"
+                                title="View organization details"
+                                onClick={() => setViewOrg(o)}
+                                style={{ background: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe' }}
+                              >
+                                View
+                              </button>
+                              <button
+                                id={`edit-org-btn-${o.id}`}
+                                className="btn-sm"
+                                title="Edit organization"
+                                onClick={() => openEdit(o)}
+                                style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                id={`toggle-org-btn-${o.id}`}
+                                className={`btn-sm ${o.is_active ? 'btn-deactivate' : 'btn-reactivate'}`}
+                                title={o.is_active ? 'Deactivate' : 'Activate'}
+                                onClick={() => setToggleOrg(o)}
+                              >
+                                {o.is_active ? 'Deactivate' : 'Activate'}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
 
-                        {/* Actions */}
-                        <td>
-                          <div className="table-actions" style={{ justifyContent: 'flex-end' }}>
-                            <button
-                              id={`view-org-btn-${o.id}`}
-                              className="btn-sm"
-                              title="View organization details"
-                              onClick={() => setViewOrg(o)}
-                              style={{ background: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe' }}
-                            >
-                              View
-                            </button>
-                            <button
-                              id={`edit-org-btn-${o.id}`}
-                              className="btn-sm"
-                              title="Edit organization"
-                              onClick={() => openEdit(o)}
-                              style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
-                            >
-                              Edit
-                            </button>
-                            <button
-                              id={`toggle-org-btn-${o.id}`}
-                              className={`btn-sm ${o.is_active ? 'btn-deactivate' : 'btn-reactivate'}`}
-                              title={o.is_active ? 'Deactivate' : 'Activate'}
-                              onClick={() => setToggleOrg(o)}
-                            >
-                              {o.is_active ? 'Deactivate' : 'Activate'}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Pagination */}
-              {totalPages > 1 && (
-                <div style={{
-                  display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                  padding: '0.85rem 1.25rem', borderTop: '1px solid var(--border-color)',
-                  fontSize: '0.85rem', color: 'var(--text-muted)', flexWrap: 'wrap', gap: '0.5rem',
-                }}>
-                  <span>
-                    Showing {(currentPage - 1) * ITEMS_PER_PAGE + 1}–
-                    {Math.min(currentPage * ITEMS_PER_PAGE, filtered.length)} of {filtered.length}
-                  </span>
-                  <div style={{ display: 'flex', gap: '0.35rem' }}>
-                    <button
-                      id="org-prev-btn"
-                      className="btn-sm"
-                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                      disabled={currentPage === 1}
-                      style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
-                    >
-                      ← Prev
-                    </button>
-                    {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
+                {/* Pagination */}
+                {totalPages > 1 && (
+                  <div style={{
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                    padding: '0.85rem 1.25rem', borderTop: '1px solid var(--border-color)',
+                    fontSize: '0.85rem', color: 'var(--text-muted)', flexWrap: 'wrap', gap: '0.5rem',
+                  }}>
+                    <span>
+                      Showing {(currentPage - 1) * ITEMS_PER_PAGE + 1}–
+                      {Math.min(currentPage * ITEMS_PER_PAGE, filtered.length)} of {filtered.length}
+                    </span>
+                    <div style={{ display: 'flex', gap: '0.35rem' }}>
                       <button
-                        key={p}
-                        id={`org-page-btn-${p}`}
+                        id="org-prev-btn"
                         className="btn-sm"
-                        onClick={() => setCurrentPage(p)}
-                        style={{
-                          background: currentPage === p ? 'var(--primary-color)' : 'var(--card-bg)',
-                          color:      currentPage === p ? '#fff'                  : 'var(--text-main)',
-                          border:     `1px solid ${currentPage === p ? 'var(--primary-color)' : 'var(--border-color)'}`,
-                          fontWeight: currentPage === p ? 700 : 500,
-                        }}
+                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                        disabled={currentPage === 1}
+                        style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
                       >
-                        {p}
+                        ← Prev
                       </button>
-                    ))}
-                    <button
-                      id="org-next-btn"
-                      className="btn-sm"
-                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                      disabled={currentPage === totalPages}
-                      style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
-                    >
-                      Next →
-                    </button>
+                      {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
+                        <button
+                          key={p}
+                          id={`org-page-btn-${p}`}
+                          className="btn-sm"
+                          onClick={() => setCurrentPage(p)}
+                          style={{
+                            background: currentPage === p ? 'var(--primary-color)' : 'var(--card-bg)',
+                            color: currentPage === p ? '#fff' : 'var(--text-main)',
+                            border: `1px solid ${currentPage === p ? 'var(--primary-color)' : 'var(--border-color)'}`,
+                            fontWeight: currentPage === p ? 700 : 500,
+                          }}
+                        >
+                          {p}
+                        </button>
+                      ))}
+                      <button
+                        id="org-next-btn"
+                        className="btn-sm"
+                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                        disabled={currentPage === totalPages}
+                        style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', color: 'var(--text-main)' }}
+                      >
+                        Next →
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {totalPages === 1 && filtered.length > 0 && (
-                <div style={{ padding: '0.65rem 1.25rem', borderTop: '1px solid var(--border-color)', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                  {filtered.length} organization{filtered.length !== 1 ? 's' : ''} shown
-                </div>
-              )}
-            </>
-          )}
-        </div>
-
-      </div>
-
-      {/* ════ MODALS ════ */}
-
-      {/* View */}
-      <Modal
-        isOpen={!!viewOrg}
-        onClose={() => setViewOrg(null)}
-        title="Organization Details"
-        maxWidth="max-w-lg"
-        footer={
-          <Button id="close-view-org-btn" variant="secondary" onClick={() => setViewOrg(null)}>
-            Close
-          </Button>
-        }
-      >
-        {viewOrg && <OrgDetailView org={viewOrg} />}
-      </Modal>
-
-      {/* Add */}
-      <Modal
-        isOpen={showAddModal}
-        onClose={() => setShowAddModal(false)}
-        title="Add New Organization"
-        maxWidth="max-w-xl"
-      >
-        <OrgFormPanel
-          form={form}
-          errors={formErrors}
-          isEdit={false}
-          saving={saving}
-          onChange={updateForm}
-          onSubmit={handleAdd}
-          onCancel={() => setShowAddModal(false)}
-        />
-      </Modal>
-
-      {/* Edit */}
-      <Modal
-        isOpen={!!editOrg}
-        onClose={() => setEditOrg(null)}
-        title={`Edit — ${editOrg?.name ?? ''}`}
-        maxWidth="max-w-xl"
-      >
-        <OrgFormPanel
-          form={form}
-          errors={formErrors}
-          isEdit={true}
-          saving={saving}
-          onChange={updateForm}
-          onSubmit={handleEdit}
-          onCancel={() => setEditOrg(null)}
-        />
-      </Modal>
-
-      {/* Toggle Status Confirm */}
-      <Modal
-        isOpen={!!toggleOrg}
-        onClose={() => setToggleOrg(null)}
-        title={toggleOrg?.is_active ? 'Deactivate Organization' : 'Activate Organization'}
-        maxWidth="max-w-sm"
-        footer={
-          <>
-            <Button id="toggle-org-cancel-btn" variant="secondary" onClick={() => setToggleOrg(null)} disabled={saving}>
-              Cancel
-            </Button>
-            <Button
-              id="toggle-org-confirm-btn"
-              variant={toggleOrg?.is_active ? 'danger' : 'primary'}
-              onClick={handleToggle}
-              disabled={saving}
-            >
-              {saving ? 'Saving…' : toggleOrg?.is_active ? 'Deactivate' : 'Activate'}
-            </Button>
-          </>
-        }
-      >
-        <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', lineHeight: 1.6 }}>
-          {toggleOrg?.is_active
-            ? <>Are you sure you want to deactivate <strong>{toggleOrg?.name}</strong>? It will remain in the system but be marked as inactive.</>
-            : <>Are you sure you want to activate <strong>{toggleOrg?.name}</strong>? It will be available for customer association.</>}
-        </p>
-      </Modal>
-
-      {/* Toast */}
-      {toast && (
-        <div className="toast-container">
-          <div className={`toast toast-${toast.type}`}>
-            <span>{toast.type === 'success' ? '✓' : '⚠️'}</span>
-            <span>{toast.message}</span>
+                {totalPages === 1 && filtered.length > 0 && (
+                  <div style={{ padding: '0.65rem 1.25rem', borderTop: '1px solid var(--border-color)', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                    {filtered.length} organization{filtered.length !== 1 ? 's' : ''} shown
+                  </div>
+                )}
+              </>
+            )}
           </div>
+
         </div>
-      )}
-    </AppLayout>
+
+        {/* ════ MODALS ════ */}
+
+        {/* View */}
+        <Modal
+          isOpen={!!viewOrg}
+          onClose={() => setViewOrg(null)}
+          title="Organization Details"
+          maxWidth="max-w-lg"
+          footer={
+            <Button id="close-view-org-btn" variant="secondary" onClick={() => setViewOrg(null)}>
+              Close
+            </Button>
+          }
+        >
+          {viewOrg && <OrgDetailView org={viewOrg} />}
+        </Modal>
+
+        {/* Add */}
+        <Modal
+          isOpen={showAddModal}
+          onClose={() => setShowAddModal(false)}
+          title="Add New Organization"
+          maxWidth="max-w-xl"
+        >
+          <OrgFormPanel
+            form={form}
+            errors={formErrors}
+            isEdit={false}
+            saving={saving}
+            onChange={updateForm}
+            onSubmit={handleAdd}
+            onCancel={() => setShowAddModal(false)}
+          />
+        </Modal>
+
+        {/* Edit */}
+        <Modal
+          isOpen={!!editOrg}
+          onClose={() => setEditOrg(null)}
+          title={`Edit — ${editOrg?.name ?? ''}`}
+          maxWidth="max-w-xl"
+        >
+          <OrgFormPanel
+            form={form}
+            errors={formErrors}
+            isEdit={true}
+            saving={saving}
+            onChange={updateForm}
+            onSubmit={handleEdit}
+            onCancel={() => setEditOrg(null)}
+          />
+        </Modal>
+
+        {/* Toggle Status Confirm */}
+        <Modal
+          isOpen={!!toggleOrg}
+          onClose={() => setToggleOrg(null)}
+          title={toggleOrg?.is_active ? 'Deactivate Organization' : 'Activate Organization'}
+          maxWidth="max-w-sm"
+          footer={
+            <>
+              <Button id="toggle-org-cancel-btn" variant="secondary" onClick={() => setToggleOrg(null)} disabled={saving}>
+                Cancel
+              </Button>
+              <Button
+                id="toggle-org-confirm-btn"
+                variant={toggleOrg?.is_active ? 'danger' : 'primary'}
+                onClick={handleToggle}
+                disabled={saving}
+              >
+                {saving ? 'Saving…' : toggleOrg?.is_active ? 'Deactivate' : 'Activate'}
+              </Button>
+            </>
+          }
+        >
+          <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', lineHeight: 1.6 }}>
+            {toggleOrg?.is_active
+              ? <>Are you sure you want to deactivate <strong>{toggleOrg?.name}</strong>? It will remain in the system but be marked as inactive.</>
+              : <>Are you sure you want to activate <strong>{toggleOrg?.name}</strong>? It will be available for customer association.</>}
+          </p>
+        </Modal>
+
+        {/* Toast */}
+        {toast && (
+          <div className="toast-container">
+            <div className={`toast toast-${toast.type}`}>
+              <span>{toast.type === 'success' ? '✓' : '⚠️'}</span>
+              <span>{toast.message}</span>
+            </div>
+          </div>
+        )}
+      </AppLayout>
+    </ProtectedRoute>
   );
 }

@@ -3,6 +3,9 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import AppLayout from '../components/layout/AppLayout';
+import api from "@/utils/api";
+import ProtectedRoute from "../components/ProtectedRoute";
+
 
 interface UserItem {
   id: number;
@@ -41,6 +44,8 @@ export default function SuperAdminDashboard() {
     setTimeout(() => setToast(null), 3500);
   };
 
+   const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000/api';
+
   // 1. Check auth & permissions
   useEffect(() => {
     const stored = localStorage.getItem('user');
@@ -66,13 +71,13 @@ export default function SuperAdminDashboard() {
     try {
       setLoading(true);
       const [usersRes, rolesRes] = await Promise.all([
-        fetch('/api/admin/users'),
-        fetch('/api/roles'),
+        api.get(`${API_BASE_URL}/admin/users`),
+        api.get(`${API_BASE_URL}/roles`),
       ]);
 
-      if (usersRes.ok && rolesRes.ok) {
-        const usersData: UserItem[] = await usersRes.json();
-        const rolesData = await rolesRes.json();
+      //if (usersRes.ok && rolesRes.ok) {
+        const usersData: UserItem[] = usersRes.data;
+        const rolesData = rolesRes.data;
 
         setUsers(usersData);
         setRoles(rolesData);
@@ -83,9 +88,9 @@ export default function SuperAdminDashboard() {
           initialRoles[u.id] = u.role || 'Content Manager';
         });
         setSelectedRoles(initialRoles);
-      } else {
-        showToast('Failed to load user management data', 'error');
-      }
+      // } else {
+      //   showToast('Failed to load user management data', 'error');
+      // }
     } catch {
       showToast('Network error while connecting to server', 'error');
     } finally {
@@ -105,7 +110,7 @@ export default function SuperAdminDashboard() {
     setActionLoading((prev) => ({ ...prev, [user.id]: true }));
 
     try {
-      const res = await fetch(`/api/admin/users/${user.id}/role`, {
+      const res = await fetch(`${API_BASE_URL}/admin/users/${user.id}/role`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ role_name: roleToAssign }),
@@ -137,7 +142,7 @@ export default function SuperAdminDashboard() {
     setActionLoading((prev) => ({ ...prev, [user.id]: true }));
 
     try {
-      const res = await fetch(`/api/admin/users/${user.id}/status`, {
+      const res = await fetch(`${API_BASE_URL}/admin/users/${user.id}/status`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ is_active: newActiveState }),
@@ -199,6 +204,7 @@ export default function SuperAdminDashboard() {
   }
 
   return (
+    <ProtectedRoute>
     <AppLayout title="User Management & Approvals">
       {/* Main Admin Dashboard Container */}
       <div className="admin-container" style={{ margin: 0, maxWidth: '100%', padding: 0 }}>
@@ -490,5 +496,6 @@ export default function SuperAdminDashboard() {
         </div>
       )}
     </AppLayout>
+    </ProtectedRoute>
   );
 }

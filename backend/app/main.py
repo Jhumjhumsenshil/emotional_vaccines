@@ -6,18 +6,57 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 from werkzeug.security import generate_password_hash, check_password_hash
+from .auth import create_access_token
+from app.organizations_api import router as organizations_router
+from app.videos_api import router as videos_router
+from app.categories_api import router as categories_router
+from app.customers_api import router as customer_router
+from app.recipients_api import router as recipients_api
+from app.search_videos_api import router as search_videos_api
+from app.video_click_api import router as video_click_api
+
+from fastapi.staticfiles import StaticFiles
+from fastapi import Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from app.db import get_db
 from app.models import User, Role, Permission
 from app import models, schemas
 
+from app.auth import verify_access_token
+
+app = FastAPI(title="Video Portal API")
+@app.get("/api/health")
+def health_check():
+    return {
+        "status": "connected",
+        "message": "Emotional Vaccines API is running"
+    }
 
 app = FastAPI(title="Video Portal & EmotionalVaccine API")
+
+
+app.mount("/static", StaticFiles(directory="uploads"), name="static")
+
+
+app.include_router(organizations_router)
+app.include_router(videos_router)
+app.include_router(categories_router)
+app.include_router(customer_router)
+app.include_router(recipients_api)
+app.include_router(search_videos_api)
+app.include_router(video_click_api)
 
 # Enable CORS for frontend interactions
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "https://emotionalvaccines-gnwx.vercel.app",
+        "http://localhost:3000",
+        "http://localhost:3001",
+        "http://localhost:8080",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -135,6 +174,9 @@ def login_user(credentials: LoginSchema, db: Session = Depends(get_db)):
             detail="Invalid username/email or password."
         )
 
+    # If valid, generate the token with an expiration timestamp
+    access_token = create_access_token(data={"sub": credentials.username})
+
     # 3. Check if user is deactivated
     if not user.is_active:
         raise HTTPException(
@@ -144,7 +186,7 @@ def login_user(credentials: LoginSchema, db: Session = Depends(get_db)):
 
     # 4. Check approval status / role assignment
     # Users with status 'pending' or without any role cannot log in yet
-    user_role = user.roles[0].name if user.roles else None
+    user_role = user.roles[0].name if (user.roles and len(user.roles) > 0) else None
     if user.status == "pending" or not user_role:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -161,7 +203,9 @@ def login_user(credentials: LoginSchema, db: Session = Depends(get_db)):
             "email": user.email,
             "role": user_role,
             "status": user.status,
-            "is_active": user.is_active
+            "is_active": user.is_active,
+            "access_token": access_token, 
+            "token_type": "bearer"
         }
     }
 
@@ -169,12 +213,12 @@ def login_user(credentials: LoginSchema, db: Session = Depends(get_db)):
 # ----------------------------------------------------
 # Roles & Admin User Management Endpoints
 # ----------------------------------------------------
-@app.get("/api/permissions", response_model=list[schemas.PermissionOut])
+@app.get("/api/permissions", response_model=list[schemas.PermissionOut], dependencies=[Depends(verify_access_token)])
 def get_all_permissions(db: Session = Depends(get_db)):
     return db.query(Permission).order_by(Permission.id.asc()).all()
 
 
-@app.get("/api/roles", response_model=list[schemas.RoleDetailOut])
+@app.get("/api/roles", response_model=list[schemas.RoleDetailOut], dependencies=[Depends(verify_access_token)])
 def get_roles(db: Session = Depends(get_db)):
     roles = db.query(Role).options(joinedload(Role.permissions), joinedload(Role.users)).order_by(Role.id.asc()).all()
     # Unique across joinedload
@@ -194,7 +238,7 @@ def get_roles(db: Session = Depends(get_db)):
     ]
 
 
-@app.get("/api/roles/{role_id}", response_model=schemas.RoleDetailOut)
+@app.get("/api/roles/{role_id}", response_model=schemas.RoleDetailOut, dependencies=[Depends(verify_access_token)])
 def get_role_by_id(role_id: int, db: Session = Depends(get_db)):
     role = db.query(Role).options(joinedload(Role.permissions), joinedload(Role.users)).filter(Role.id == role_id).first()
     if not role:
@@ -214,7 +258,7 @@ def get_role_by_id(role_id: int, db: Session = Depends(get_db)):
     )
 
 
-@app.post("/api/roles", response_model=schemas.RoleDetailOut, status_code=status.HTTP_201_CREATED)
+@app.post("/api/roles", response_model=schemas.RoleDetailOut, status_code=status.HTTP_201_CREATED, dependencies=[Depends(verify_access_token)])
 def create_role(payload: schemas.RoleCreate, db: Session = Depends(get_db)):
     name = payload.name.strip()
     if not name:
@@ -263,7 +307,7 @@ def create_role(payload: schemas.RoleCreate, db: Session = Depends(get_db)):
     )
 
 
-@app.put("/api/roles/{role_id}", response_model=schemas.RoleDetailOut)
+@app.put("/api/roles/{role_id}", response_model=schemas.RoleDetailOut, dependencies=[Depends(verify_access_token)])
 def update_role(role_id: int, payload: schemas.RoleUpdate, db: Session = Depends(get_db)):
     role = db.query(Role).options(joinedload(Role.permissions), joinedload(Role.users)).filter(Role.id == role_id).first()
     if not role:
@@ -321,7 +365,7 @@ def update_role(role_id: int, payload: schemas.RoleUpdate, db: Session = Depends
     )
 
 
-@app.delete("/api/roles/{role_id}")
+@app.delete("/api/roles/{role_id}", dependencies=[Depends(verify_access_token)])
 def delete_role(role_id: int, db: Session = Depends(get_db)):
     role = db.query(Role).options(joinedload(Role.users)).filter(Role.id == role_id).first()
     if not role:
@@ -357,7 +401,7 @@ def delete_role(role_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/api/admin/users")
-def get_all_users(db: Session = Depends(get_db)):
+def get_all_users(db: Session = Depends(get_db), dependencies=[Depends(verify_access_token)]):
     users = db.query(User).options(joinedload(User.roles)).order_by(User.id.desc()).all()
     user_list = []
     for u in users:
@@ -379,7 +423,7 @@ def get_all_users(db: Session = Depends(get_db)):
 
 
 @app.post("/api/admin/users/{user_id}/role")
-def assign_user_role(user_id: int, payload: RoleAssignSchema, db: Session = Depends(get_db)):
+def assign_user_role(user_id: int, payload: RoleAssignSchema, db: Session = Depends(get_db), dependencies=[Depends(verify_access_token)]):
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(
@@ -463,7 +507,7 @@ def toggle_user_status(user_id: int, payload: StatusUpdateSchema, db: Session = 
 
 
 @app.delete("/api/admin/users/{user_id}")
-def delete_user(user_id: int, db: Session = Depends(get_db)):
+def delete_user(user_id: int, db: Session = Depends(get_db), dependencies=[Depends(verify_access_token)]):
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(
@@ -489,90 +533,11 @@ def delete_user(user_id: int, db: Session = Depends(get_db)):
 
     return {"message": f"User {user.name} ({user.username}) was deleted."}
 
-@app.post("/api/categories", response_model=schemas.CategoryOut, status_code=status.HTTP_201_CREATED)
-def create_category(category: schemas.CategoryCreate, db: Session = Depends(get_db)):
-    # 1. Check if category name already exists
-    existing_category = db.query(models.Category).filter(
-        models.Category.name == category.name
-    ).first()
-    
-    if existing_category:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Category with this name already exists"
-        )
-    
-    # 2. Save new category to database
-    new_category = models.Category(
-        name=category.name,
-        description=category.description,
-        slug=category.name,
-        status=1
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    print("Validation Error:", exc.errors())
+    return JSONResponse(
+        status_code=422,
+        content={"detail": exc.errors(), "body": exc.body},
     )
-    db.add(new_category)
-    db.commit()
-    db.refresh(new_category)
-    
-    return new_category
-
-
-# 1. GET ALL CATEGORIES
-@app.get("/api/categories", response_model=list[schemas.CategoryOut])
-def get_categories(db: Session = Depends(get_db)):
-    return db.query(models.Category).all()
-
-
-# 2. UPDATE CATEGORY (PUT)
-@app.put("/api/categories/{category_id}", response_model=schemas.CategoryOut)
-def update_category(
-    category_id: int, 
-    category_data: schemas.CategoryUpdate, 
-    db: Session = Depends(get_db)
-):
-    category = db.query(models.Category).filter(models.Category.id == category_id).first()
-    
-    if not category:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, 
-            detail="Category not found"
-        )
-
-    # Check for name conflict if changing name
-    if category_data.name and category_data.name != category.name:
-        existing = db.query(models.Category).filter(models.Category.name == category_data.name).first()
-        if existing:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, 
-                detail="Category name already exists"
-            )
-        category.name = category_data.name
-
-    if category_data.description is not None:
-        category.description = category_data.description
-
-    if category_data.slug is not None:
-            category.slug = category_data.slug 
-
-    
-    if category_data.status is not None:
-        category.status = category_data.status           
-
-    db.commit()
-    db.refresh(category)
-    return category
-
-
-# 3. DELETE CATEGORY
-@app.delete("/api/categories/{category_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_category(category_id: int, db: Session = Depends(get_db)):
-    category = db.query(models.Category).filter(models.Category.id == category_id).first()
-    
-    if not category:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, 
-            detail="Category not found"
-        )
-
-    db.delete(category)
-    db.commit()
-    return None

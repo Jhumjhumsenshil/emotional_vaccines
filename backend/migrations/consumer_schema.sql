@@ -4,6 +4,7 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 CREATE TABLE organizations (
     id SERIAL PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
+    description VARCHAR(255),
     slug VARCHAR(100) UNIQUE NOT NULL,
     logo_url TEXT,
     is_active BOOLEAN NOT NULL DEFAULT true,
@@ -97,3 +98,58 @@ CREATE TABLE video_watch_logs (
 
 CREATE INDEX ix_video_watch_logs_customer_video ON video_watch_logs(customer_id, video_id);
 CREATE INDEX ix_video_watch_logs_project_id ON video_watch_logs(project_id);
+
+
+
+-- 1. Tags Table
+CREATE TABLE tags (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(100) UNIQUE NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 2. Video-Tags Junction Table (Many-to-Many Relationship)
+CREATE TABLE video_tags (
+    video_id INTEGER REFERENCES videos(id) ON DELETE CASCADE,
+    tag_id INTEGER REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (video_id, tag_id)
+);
+
+CREATE TABLE IF NOT EXISTS video_category (
+    video_id INTEGER NOT NULL,
+    category_id INTEGER NOT NULL,
+    PRIMARY KEY (video_id, category_id),
+    CONSTRAINT fk_video
+        FOREIGN KEY (video_id) 
+        REFERENCES videos (id) 
+        ON DELETE CASCADE,
+    CONSTRAINT fk_category
+        FOREIGN KEY (category_id) 
+        REFERENCES categories (id) 
+        ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_video_category_video_id ON video_category (video_id);
+CREATE INDEX IF NOT EXISTS idx_video_category_category_id ON video_category (category_id);
+
+
+
+/////////Nov 19th/////////////
+
+
+CREATE TABLE video_clicks (
+    id SERIAL PRIMARY KEY,
+    customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+    video_id VARCHAR(255) NOT NULL,
+    video_title VARCHAR(500),
+    language VARCHAR(10) NOT NULL DEFAULT 'EN',
+    count INTEGER NOT NULL DEFAULT 1 CHECK (count > 0),
+    clicked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Single-column & composite indexes for fast statistics and dashboard queries
+CREATE INDEX ix_video_clicks_customer_id ON video_clicks (customer_id);
+CREATE INDEX ix_video_clicks_video_id ON video_clicks (video_id);
+CREATE INDEX ix_video_clicks_clicked_at ON video_clicks (clicked_at);
+CREATE INDEX ix_video_clicks_customer_date ON video_clicks (customer_id, clicked_at);
+CREATE INDEX ix_video_clicks_video_date ON video_clicks (video_id, clicked_at);

@@ -12,6 +12,8 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
+  const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000/api';
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -19,7 +21,7 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      const res = await fetch('/api/auth/login', {
+      const res = await fetch(`${API_BASE_URL}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(formData),
@@ -36,6 +38,7 @@ export default function LoginPage() {
 
       // Save user session
       localStorage.setItem('user', JSON.stringify(data.user));
+      localStorage.setItem('access_token', data.user.access_token);
 
       // Redirect based on role
       const userRole = data.user?.role;
@@ -70,7 +73,7 @@ export default function LoginPage() {
             className="w-52 sm:w-60 h-auto mx-auto mb-4 object-contain select-none drop-shadow-xs"
           />
           <h1 className="text-2xl sm:text-3xl font-bold text-[#1E3A5F] tracking-tight">Welcome Back</h1>
-          <p className="text-gray-500 text-xs sm:text-sm mt-1">Sign in to access your EmotionalVaccine portal</p>
+          <p className="text-gray-500 text-xs sm:text-sm mt-1">Sign in to access your EmotionalVaccines portal</p>
         </div>
 
         {/* Pending Approval Banner */}
