@@ -103,6 +103,16 @@ class AdminUserCreateSchema(BaseModel):
     is_active: bool = True
 
 
+class AdminUserUpdateSchema(BaseModel):
+    name: str
+    email: EmailStr
+    username: Optional[str] = None
+    password: Optional[str] = None
+    role_name: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+
 # ----------------------------------------------------
 # Auth Endpoints
 # ----------------------------------------------------
@@ -506,6 +516,91 @@ def create_admin_user(user_data: AdminUserCreateSchema, db: Session = Depends(ge
             "role": role.name if role else None,
             "role_id": role.id if role else None,
             "created_at": new_user.created_at.isoformat() if new_user.created_at else None,
+        },
+    }
+
+
+@app.put("/api/admin/users/{user_id}", dependencies=[Depends(verify_access_token)])
+def update_admin_user(user_id: int, user_data: AdminUserUpdateSchema, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"User with ID {user_id} not found."
+        )
+
+    clean_name = user_data.name.strip()
+    clean_email = user_data.email.strip().lower()
+    if not clean_name:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Name is required.")
+
+    clean_username = user_data.username.strip() if user_data.username and user_data.username.strip() else user.username
+
+    if user_data.password is not None and user_data.password != "" and len(user_data.password) < 6:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password must be at least 6 characters.")
+
+    existing_email = db.query(User).filter(User.email == clean_email, User.id != user_id).first()
+    if existing_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="An account with this email address already exists."
+        )
+
+    existing_username = db.query(User).filter(User.username == clean_username, User.id != user_id).first()
+    if existing_username:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This username is already taken. Please choose another."
+        )
+
+    assigned_role = None
+    if user_data.role_name is not None:
+        if user_data.role_name.strip():
+            assigned_role = db.query(Role).filter(Role.name == user_data.role_name.strip()).first()
+            if not assigned_role:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Role '{user_data.role_name}' does not exist."
+                )
+            user.roles = [assigned_role]
+            if user.status == "pending":
+                user.status = "approved"
+        else:
+            user.roles = []
+    else:
+        assigned_role = user.roles[0] if user.roles else None
+
+    user.name = clean_name
+    user.email = clean_email
+    user.username = clean_username
+    if user_data.password is not None and user_data.password != "":
+        user.password_hash = generate_password_hash(user_data.password, method="scrypt")
+    if user_data.is_active is not None:
+        user.is_active = user_data.is_active
+
+    try:
+        db.commit()
+        db.refresh(user)
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Database error: {str(e)}"
+        )
+
+    current_role = user.roles[0] if user.roles else assigned_role
+    return {
+        "message": f"User '{user.name}' updated successfully.",
+        "user": {
+            "id": user.id,
+            "name": user.name,
+            "username": user.username,
+            "email": user.email,
+            "status": user.status,
+            "is_active": user.is_active,
+            "role": current_role.name if current_role else None,
+            "role_id": current_role.id if current_role else None,
+            "created_at": user.created_at.isoformat() if user.created_at else None,
         },
     }
 

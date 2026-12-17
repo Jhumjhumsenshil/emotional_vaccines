@@ -44,12 +44,34 @@ export default function SuperAdminDashboard() {
   const [creatingUser, setCreatingUser] = useState(false);
   const [addForm, setAddForm] = useState({
     name: '',
+    username: '',
     email: '',
     password: '',
     role_name: '',
     is_active: true,
   });
-  const [addErrors, setAddErrors] = useState<{ name?: string; email?: string; password?: string }>({});
+  const [addErrors, setAddErrors] = useState<{
+    name?: string;
+    username?: string;
+    email?: string;
+    password?: string;
+  }>({});
+  const [editingUser, setEditingUser] = useState<UserItem | null>(null);
+  const [updatingUser, setUpdatingUser] = useState(false);
+  const [editForm, setEditForm] = useState({
+    name: '',
+    username: '',
+    email: '',
+    password: '',
+    role_name: '',
+    is_active: true,
+  });
+  const [editErrors, setEditErrors] = useState<{
+    name?: string;
+    username?: string;
+    email?: string;
+    password?: string;
+  }>({});
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
@@ -59,6 +81,7 @@ export default function SuperAdminDashboard() {
   const openAddModal = () => {
     setAddForm({
       name: '',
+      username: '',
       email: '',
       password: '',
       role_name: roles[0]?.name || '',
@@ -69,8 +92,9 @@ export default function SuperAdminDashboard() {
   };
 
   const handleCreateUser = async () => {
-    const errors: { name?: string; email?: string; password?: string } = {};
+    const errors: { name?: string; username?: string; email?: string; password?: string } = {};
     if (!addForm.name.trim()) errors.name = 'Full name is required.';
+    if (!addForm.username.trim()) errors.username = 'Username is required.';
     if (!addForm.email.trim()) {
       errors.email = 'Email is required.';
     } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addForm.email.trim())) {
@@ -89,6 +113,7 @@ export default function SuperAdminDashboard() {
     try {
       const payload = {
         name: addForm.name.trim(),
+        username: addForm.username.trim(),
         email: addForm.email.trim(),
         password: addForm.password,
         role_name: addForm.role_name || undefined,
@@ -112,6 +137,93 @@ export default function SuperAdminDashboard() {
       showToast(axiosErr.response?.data?.detail || axiosErr.message || 'Failed to create user.', 'error');
     } finally {
       setCreatingUser(false);
+    }
+  };
+
+  const openEditModal = (user: UserItem) => {
+    setEditingUser(user);
+    setEditForm({
+      name: user.name || '',
+      username: user.username || '',
+      email: user.email || '',
+      password: '',
+      role_name: user.role || '',
+      is_active: user.is_active,
+    });
+    setEditErrors({});
+  };
+
+  const handleUpdateUser = async () => {
+    if (!editingUser) return;
+
+    const errors: { name?: string; username?: string; email?: string; password?: string } = {};
+    if (!editForm.name.trim()) errors.name = 'Full name is required.';
+    if (!editForm.username.trim()) errors.username = 'Username is required.';
+    if (!editForm.email.trim()) {
+      errors.email = 'Email is required.';
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(editForm.email.trim())) {
+      errors.email = 'Enter a valid email address.';
+    }
+    if (editForm.password && editForm.password.length < 6) {
+      errors.password = 'Password must be at least 6 characters.';
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setEditErrors(errors);
+      return;
+    }
+
+    setUpdatingUser(true);
+    try {
+      const isSelf = editingUser.id === currentUser?.id || editingUser.username === 'admin';
+      const payload: {
+        name: string;
+        username: string;
+        email: string;
+        password?: string;
+        role_name?: string;
+        is_active?: boolean;
+      } = {
+        name: editForm.name.trim(),
+        username: editForm.username.trim(),
+        email: editForm.email.trim(),
+      };
+      if (editForm.password) {
+        payload.password = editForm.password;
+      }
+      if (!isSelf) {
+        payload.role_name = editForm.role_name;
+        payload.is_active = editForm.is_active;
+      }
+
+      const res = await api.put(`${API_BASE_URL}/admin/users/${editingUser.id}`, payload);
+      const updated: UserItem | undefined = res.data?.user;
+      if (updated) {
+        setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+        setSelectedRoles((prev) => ({
+          ...prev,
+          [updated.id]: updated.role || 'Content Manager',
+        }));
+        if (currentUser && updated.id === currentUser.id) {
+          const updatedCurrentUser = {
+            ...currentUser,
+            name: updated.name,
+            username: updated.username,
+            email: updated.email,
+          };
+          setCurrentUser(updatedCurrentUser);
+          localStorage.setItem('user', JSON.stringify(updatedCurrentUser));
+        }
+      } else {
+        await fetchData();
+      }
+      setEditingUser(null);
+      showToast(res.data?.message || 'User updated successfully!', 'success');
+    } catch (err: unknown) {
+      const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string };
+      showToast(axiosErr.response?.data?.detail || axiosErr.message || 'Failed to update user.', 'error');
+    } finally {
+      setUpdatingUser(false);
     }
   };
 
@@ -547,6 +659,21 @@ export default function SuperAdminDashboard() {
                               )}
                             </button>
 
+                            {/* Edit User Button */}
+                            <button
+                              className="btn-sm"
+                              onClick={() => openEditModal(user)}
+                              disabled={actionLoading[user.id]}
+                              title="Edit user details"
+                              style={{
+                                background: 'var(--card-bg)',
+                                border: '1px solid var(--border-color)',
+                                color: 'var(--text-main)',
+                              }}
+                            >
+                              Edit
+                            </button>
+
                             {/* Deactivate / Reactivate Button */}
                             {!isSelf && (
                               <button
@@ -576,9 +703,31 @@ export default function SuperAdminDashboard() {
         isOpen={showAddModal}
         onClose={() => !creatingUser && setShowAddModal(false)}
         title="Add New User"
-        maxWidth="max-w-md"
+        maxWidth="max-w-4xl"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              type="button"
+              onClick={() => setShowAddModal(false)}
+              disabled={creatingUser}
+              className="w-full sm:w-auto"
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              type="button"
+              onClick={handleCreateUser}
+              disabled={creatingUser}
+              className="w-full sm:w-auto"
+            >
+              {creatingUser ? 'Creating...' : 'Create User'}
+            </Button>
+          </>
+        }
       >
-        <div>
+        <div className="space-y-4">
           <Input
             id="add-user-name"
             label="Full Name *"
@@ -589,6 +738,17 @@ export default function SuperAdminDashboard() {
               if (addErrors.name) setAddErrors((prev) => ({ ...prev, name: undefined }));
             }}
             error={addErrors.name}
+          />
+          <Input
+            id="add-user-username"
+            label="Username *"
+            placeholder="e.g. janedoe"
+            value={addForm.username}
+            onChange={(e) => {
+              setAddForm((prev) => ({ ...prev, username: e.target.value }));
+              if (addErrors.username) setAddErrors((prev) => ({ ...prev, username: undefined }));
+            }}
+            error={addErrors.username}
           />
           <Input
             id="add-user-email"
@@ -614,7 +774,7 @@ export default function SuperAdminDashboard() {
             }}
             error={addErrors.password}
           />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Select
               id="add-user-role"
               label="Role"
@@ -638,23 +798,114 @@ export default function SuperAdminDashboard() {
               <option value="inactive">Deactivated</option>
             </Select>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.25rem' }}>
+        </div>
+      </Modal>
+
+      {/* Edit User Modal */}
+      <Modal
+        isOpen={Boolean(editingUser)}
+        onClose={() => !updatingUser && setEditingUser(null)}
+        title={`Edit User${editingUser ? `: ${editingUser.name}` : ''}`}
+        maxWidth="max-w-4xl"
+        footer={
+          <>
             <Button
               variant="secondary"
               type="button"
-              onClick={() => setShowAddModal(false)}
-              disabled={creatingUser}
+              onClick={() => setEditingUser(null)}
+              disabled={updatingUser}
+              className="w-full sm:w-auto"
             >
               Cancel
             </Button>
             <Button
               variant="primary"
               type="button"
-              onClick={handleCreateUser}
-              disabled={creatingUser}
+              onClick={handleUpdateUser}
+              disabled={updatingUser}
+              className="w-full sm:w-auto"
             >
-              {creatingUser ? 'Creating...' : 'Create User'}
+              {updatingUser ? 'Saving...' : 'Save Changes'}
             </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Input
+            id="edit-user-name"
+            label="Full Name *"
+            placeholder="e.g. Jane Doe"
+            value={editForm.name}
+            onChange={(e) => {
+              setEditForm((prev) => ({ ...prev, name: e.target.value }));
+              if (editErrors.name) setEditErrors((prev) => ({ ...prev, name: undefined }));
+            }}
+            error={editErrors.name}
+          />
+          <Input
+            id="edit-user-username"
+            label="Username *"
+            placeholder="e.g. janedoe"
+            value={editForm.username}
+            onChange={(e) => {
+              setEditForm((prev) => ({ ...prev, username: e.target.value }));
+              if (editErrors.username) setEditErrors((prev) => ({ ...prev, username: undefined }));
+            }}
+            error={editErrors.username}
+          />
+          <Input
+            id="edit-user-email"
+            label="Email Address *"
+            type="email"
+            placeholder="e.g. jane@example.com"
+            value={editForm.email}
+            onChange={(e) => {
+              setEditForm((prev) => ({ ...prev, email: e.target.value }));
+              if (editErrors.email) setEditErrors((prev) => ({ ...prev, email: undefined }));
+            }}
+            error={editErrors.email}
+          />
+          <Input
+            id="edit-user-password"
+            label="New Password (optional)"
+            type="password"
+            placeholder="Leave blank to keep current password"
+            value={editForm.password}
+            onChange={(e) => {
+              setEditForm((prev) => ({ ...prev, password: e.target.value }));
+              if (editErrors.password) setEditErrors((prev) => ({ ...prev, password: undefined }));
+            }}
+            error={editErrors.password}
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Select
+              id="edit-user-role"
+              label="Role"
+              value={editForm.role_name}
+              onChange={(e) => setEditForm((prev) => ({ ...prev, role_name: e.target.value }))}
+              disabled={Boolean(
+                editingUser && (editingUser.id === currentUser.id || editingUser.username === 'admin')
+              )}
+            >
+              <option value="">No role assigned</option>
+              {roles.map((r) => (
+                <option key={r.id} value={r.name}>
+                  {r.name}
+                </option>
+              ))}
+            </Select>
+            <Select
+              id="edit-user-status"
+              label="Account Status"
+              value={editForm.is_active ? 'active' : 'inactive'}
+              onChange={(e) => setEditForm((prev) => ({ ...prev, is_active: e.target.value === 'active' }))}
+              disabled={Boolean(
+                editingUser && (editingUser.id === currentUser.id || editingUser.username === 'admin')
+              )}
+            >
+              <option value="active">Active</option>
+              <option value="inactive">Deactivated</option>
+            </Select>
           </div>
         </div>
       </Modal>
